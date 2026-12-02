@@ -39,16 +39,16 @@ export default function ActionOverlay() {
     return () => window.clearInterval(id);
   }, [visible]);
 
-  // تعطيل بقية الصفحة + منع التمرير + تحذير عند محاولة إغلاق التبويب.
+  // تعطيل بقية الصفحة + تحذير عند محاولة إغلاق التبويب.
+  // لا نقفل تمرير الجسم هنا: الشاشة تغطي كل شيء بصرياً، وقفل التمرير كان
+  // يتعارض مع مودال الفورم المفتوح ويترك الموقع بلا تمرير بعد انتهاء الرفع.
   useEffect(() => {
     if (!visible) return;
     const root = document.getElementById('root');
-    const previousOverflow = document.body.style.overflow;
     const previousAriaHidden = root?.getAttribute('aria-hidden') ?? null;
 
     root?.setAttribute('inert', '');
     root?.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = 'hidden';
 
     const warnBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -63,7 +63,6 @@ export default function ActionOverlay() {
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('beforeunload', warnBeforeUnload);
-      document.body.style.overflow = previousOverflow;
       root?.removeAttribute('inert');
       if (previousAriaHidden === null) root?.removeAttribute('aria-hidden');
       else root?.setAttribute('aria-hidden', previousAriaHidden);

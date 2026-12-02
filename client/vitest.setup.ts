@@ -2,6 +2,13 @@ import { vi } from 'vitest';
 
 // Mock localStorage
 const localStorageMock = {
+  get length() {
+    return Object.keys((window as any).__localStorageMock ?? {}).length;
+  },
+  key: vi.fn((index: number) => {
+    const keys = Object.keys((window as any).__localStorageMock ?? {});
+    return keys[index] ?? null;
+  }),
   getItem: vi.fn((key: string) => {
     const value = (window as any).__localStorageMock?.[key];
     return value ?? null;

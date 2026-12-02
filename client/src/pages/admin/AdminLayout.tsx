@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLang } from '../../i18n';
+import { lockScroll } from '../../lib/scrollLock';
 
 interface AdminLink {
   to: string;
@@ -90,14 +91,10 @@ export default function AdminLayout() {
     };
   }, [isMenuOpen]);
 
-  // منع تمرير الصفحة خلف القائمة المفتوحة.
+  // منع تمرير الصفحة خلف القائمة المفتوحة (بقفل مركزي مرجعي).
   useEffect(() => {
     if (!isMenuOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
+    return lockScroll();
   }, [isMenuOpen]);
 
   const pillClass = (isActive: boolean) =>

@@ -113,6 +113,22 @@ import { ipOf, loginBlocked, recordLoginFailure, recordIpFailure, clearLoginFail
 
 const CODE_LANGUAGES = ['javascript', 'python', 'html', 'css'];
 const TOP_GRADES = ['bac1', 'bac2', 'cs'];
+const TOP_GRADE_ORDER: Record<string, number> = { bac1: 0, bac2: 1, cs: 2 };
+
+/**
+ * ترتيب حتمي للأوائل: الصف، ثم الرتبة، ثم المعرّف ككسر تعادل.
+ * الترتيب القديم كان يقارن الرتبة فقط داخل نفس الصف ويترك الباقي بترتيب
+ * غير معروف، فتظهر القائمة بترتيب مختلف بين الطلبات.
+ */
+function sortTopStudentRows<T extends { id: number; grade: string; rank?: number | null }>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const gradeDiff = (TOP_GRADE_ORDER[a.grade] ?? 99) - (TOP_GRADE_ORDER[b.grade] ?? 99);
+    if (gradeDiff !== 0) return gradeDiff;
+    const rankDiff = (Number(a.rank) || 0) - (Number(b.rank) || 0);
+    if (rankDiff !== 0) return rankDiff;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+}
 
 /**
  * تنفيذ مهمة خلفية (مثل إرسال Push) دون أن يقتلها الـ runtime.
@@ -186,7 +202,7 @@ app.onError((err, c) => {
  * أي تعديل ناجح من الأدمن على المحتوى يُبطل كاش bootstrap في نسخة الدالة الحالية
  * حتى يرى الطلاب التحديث فوراً بدل انتظار انتهاء الـ TTL (نسخ أخرى تنتهي تلقائياً).
  */
-const CONTENT_MUTATION_PATH = /^\/(courses|lessons|exams|questions|notes)(\/|$)/;
+const CONTENT_MUTATION_PATH = /^\/(courses|lessons|exams|questions|notes)(\/|$)|^\/admin\/top-students(\/|$)/;
 app.use('*', async (c, next) => {
   await next();
   if (
@@ -482,6 +498,32 @@ app.post('/auth/forgot-password/complete', async (c) => {
 const BOOTSTRAP_CACHE_TTL = 15_000;
 const bootstrapCache = new Map<string, { at: number; etag: string; json: string }>();
 
+/**
+ * كاش نسخة المحتوى (15 ثانية). كان كل عميل يستعلم `content_events` كل 20 ثانية
+ * مباشرةً من القاعدة — أي ~3 استعلامات/دقيقة لكل طالب. الآن استعلام واحد
+ * يخدم كل الطلاب في نافذة الـ TTL، فينخفض الحمل ~95% بلا أي تغيير في الواجهة.
+ */
+const CONTENT_VERSION_TTL = 15_000;
+let contentVersionCache: { at: number; version: number; entity: string } | null = null;
+
+/** صف «الأوائل» بصيغته العامة (بلا حقول داخلية) — يُخزَّن في كاش مشترك. */
+interface PublicTopStudent {
+  id: number;
+  name: string;
+  image: string;
+  rank: number;
+  grade: string;
+  gradeName: string;
+}
+
+/**
+ * كاش «الأوائل» العام (30 ثانية). الصفحة عامة وكل زائر كان يستعلم القاعدة
+ * مباشرةً عند كل فتح؛ الآن استعلام واحد يخدم الجميع، ويُبطَل فوراً عند أي
+ * تعديل من الأدمن عبر clearBootstrapCache.
+ */
+const TOP_STUDENTS_PUBLIC_TTL = 30_000;
+let topStudentsPublicCache: { at: number; students: PublicTopStudent[] } | null = null;
+
 /** بصمة سريعة (FNV-1a) لتمييز نسخة المحتوى بلا تكلفة تشفير. */
 function contentFingerprint(str: string): string {
   let hash = 0x811c9dc5;
@@ -505,6 +547,8 @@ const examQuestionsCache = new Map<number, { at: number; data: Question[] }>();
 export function clearBootstrapCache(): void {
   bootstrapCache.clear();
   examQuestionsCache.clear();
+  contentVersionCache = null;
+  topStudentsPublicCache = null;
 }
 
 export async function getExamQuestions(examId: number): Promise<Question[]> {
@@ -663,7 +707,8 @@ function bootstrapJson(json: string, etag: string, c: Context) {
 
 /**
  * يعيد كل المحتوى الثابت في طلب واحد (كورسات، دروس، امتحانات بعدد الأسئلة،
- * مذكرات، أوائل الطلبة، مستويات، مراحل) بعد الفلترة حسب دور/مرحلة المستخدم.
+ * مذكرات، مستويات، مراحل) بعد الفلترة حسب دور/مرحلة المستخدم.
+ * «الأوائل» ليست هنا — لها مسارها الخاص /top-students وكاش مستقل.
  * تُحفظ النتيجة مؤقتاً في المتصفح لتقليل استعلامات الباك اند بشكل كبير.
  *
  * يدعم أيضاً `?v=<البصمة>`: لو لم يتغير المحتوى نرد بجسم صغير
@@ -690,12 +735,13 @@ app.get('/bootstrap', requireAuth, requireSubscriber, async (c) => {
     return bootstrapJson(cachedEntry.json, cachedEntry.etag, c);
   }
 
-  const [courses, lessons, exams, notes, topItems, levels] = await Promise.all([
+  // «الأوائل» لم تعد ضمن bootstrap: صفحتها تستخدم /top-students مباشرةً،
+  // فحذفها يوفّر استعلاماً كاملاً وحجم payload عند كل تحميل.
+  const [courses, lessons, exams, notes, levels] = await Promise.all([
     isAdmin ? listCourses() : listCoursesByGrade(reqUser.grade),
     isAdmin ? listAllLessons() : listLessonsByGrade(reqUser.grade),
     isAdmin ? listExams() : listExamsByGrade(reqUser.grade),
     isAdmin ? listNotes() : listNotesByGrade(reqUser.grade),
-    listTopStudents(),
     getLevels(),
   ]);
 
@@ -727,24 +773,11 @@ app.get('/bootstrap', requireAuth, requireSubscriber, async (c) => {
     }
   }
 
-  const students = topItems
-    .filter((s) => TOP_GRADES.includes(s.grade))
-    .sort((a, b) => (a.grade === b.grade ? (a.rank ?? 0) - (b.rank ?? 0) : 0))
-    .map((s) => ({
-      id: s.id,
-      name: s.name,
-      image: s.image ?? '',
-      rank: Number(s.rank) || 0,
-      grade: s.grade,
-      gradeName: GRADES[s.grade]?.name ?? s.grade,
-    }));
-
   const json = JSON.stringify({
     courses,
     lessons,
     exams: exams.map((e) => ({ ...e, questionsCount: qByExam.get(e.id) ?? 0 })),
     notes,
-    topStudents: students,
     levels: levels.tiers,
     grades: GRADES,
   });
@@ -768,17 +801,28 @@ app.get('/content-version', requireAuth, async (c) => {
   if (!genericRateLimit(`content-version:${me.id}`, 60, 60_000)) {
     return c.json({ error: 'تم تجاوز الحد المسموح — انتظر دقيقة' }, 429);
   }
-  // إرجاع آخر رقم نسخة من جدول content_events
-  // يستخدم max(id) لأنه monolithic increasing
+
+  // كاش قصير في ذاكرة نسخة الدالة: استعلام واحد يخدم كل الطلاب في النافذة.
+  if (contentVersionCache && Date.now() - contentVersionCache.at < CONTENT_VERSION_TTL) {
+    return c.json({ version: contentVersionCache.version, entity: contentVersionCache.entity, at: Date.now() });
+  }
+
+  // إرجاع آخر رقم نسخة من جدول content_events (monolithic increasing)
+  // مع اسم الكيان حتى يعرف العميل ماذا يُبطل (دروس/امتحانات/أوائل...).
   const { data } = await sb
     .from('content_events')
-    .select('id')
+    .select('id,entity')
     .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();
 
-  const version = data?.id ?? 0;
-  return c.json({ version, at: Date.now() });
+  const version = Number(data?.id) || 0;
+  const entity = typeof (data as { entity?: unknown } | null)?.entity === 'string'
+    ? String((data as { entity: string }).entity)
+    : '';
+  contentVersionCache = { at: Date.now(), version, entity };
+
+  return c.json({ version, entity, at: Date.now() });
 });
 
 /* =================== Server-Sent Events (SSE) للـ Real-time =================== */
@@ -1751,7 +1795,7 @@ app.delete('/code/:id', requireAuth, requireSubscriber, async (c) => {
 
 app.get('/top-students', async (c) => {
   const clientIp = ipOf(c.req.raw);
-  // 60/دقيقة: صفحة عامة، كاش 120 ثانية، حد أعلى من الحاجة مع أريحية
+  // 60/دقيقة: صفحة عامة، كاش 30 ثانية، حد أعلى من الحاجة مع أريحية
   if (!genericRateLimit(`top-students:${clientIp}`, 60, 60_000)) {
     return c.json({ error: 'طلبات كثيرة، انتظر دقيقة' }, 429);
   }
@@ -1759,31 +1803,36 @@ app.get('/top-students', async (c) => {
   const search = url.searchParams.get('search') ?? '';
   const grade = url.searchParams.get('grade') ?? 'all';
 
-  const items = await listTopStudents();
-  let students = items
-    .filter((s) => TOP_GRADES.includes(s.grade))
-    .sort((a, b) => (a.grade === b.grade ? (a.rank ?? 0) - (b.rank ?? 0) : 0));
+  // القائمة الكاملة (كل الصفوف) تُخزَّن مرة واحدة، والفلترة/البحث يحدثان في الذاكرة.
+  let allStudents: PublicTopStudent[];
+  if (topStudentsPublicCache && Date.now() - topStudentsPublicCache.at < TOP_STUDENTS_PUBLIC_TTL) {
+    allStudents = topStudentsPublicCache.students;
+  } else {
+    const items = await listTopStudents();
+    allStudents = sortTopStudentRows(items.filter((s) => TOP_GRADES.includes(s.grade))).map((s) => ({
+      id: s.id,
+      name: s.name,
+      image: s.image ?? '',
+      rank: Number(s.rank) || 0,
+      grade: s.grade,
+      gradeName: GRADES[s.grade]?.name ?? s.grade,
+    }));
+    topStudentsPublicCache = { at: Date.now(), students: allStudents };
+  }
 
+  let out = allStudents;
   // فلترة حسب البحث
   if (search.trim()) {
     const searchLower = search.trim().toLowerCase();
-    students = students.filter((s) => s.name.toLowerCase().includes(searchLower));
+    out = out.filter((s) => s.name.toLowerCase().includes(searchLower));
   }
 
   // فلترة حسب الصف
   if (grade !== 'all') {
-    students = students.filter((s) => s.grade === grade);
+    out = out.filter((s) => s.grade === grade);
   }
 
-  const out = students.map((s) => ({
-    id: s.id,
-    name: s.name,
-    image: s.image ?? '',
-    rank: Number(s.rank) || 0,
-    grade: s.grade,
-    gradeName: GRADES[s.grade]?.name ?? s.grade,
-  }));
-  c.header('Cache-Control', 'public, max-age=120, stale-while-revalidate=60');
+  c.header('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
   return c.json({ students: out });
 });
 
@@ -2737,9 +2786,11 @@ app.post('/admin/upload-url', requireAuth, requireAdmin, async (c) => {
 app.get('/admin/top-students', requireAuth, requireAdmin, async (c) => {
   const url = new URL(c.req.url);
   const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 50));
+  // limit أعلى افتراضياً: القائمة كلها تُقرأ من القاعدة أصلاً، والتقسيم هنا في الذاكرة.
+  // كان الحد 50 فيختفي الطالب المضاف إذا كان ترتيبه بعد الخمسين.
+  const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
   const items = await listTopStudents();
-  const students = items.sort((a, b) => (a.grade === b.grade ? (a.rank ?? 0) - (b.rank ?? 0) : 0));
+  const students = sortTopStudentRows(items);
   const from = (page - 1) * limit;
   return c.json({ students: students.slice(from, from + limit), total: students.length, page, limit });
 });

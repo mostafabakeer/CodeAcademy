@@ -137,16 +137,41 @@ function mergeReviewWithOptions(review: ReviewItem[], questions: Question[]): Re
 
 // نحفظ تصحيح المحاولة محلياً (بما فيه الأجوبة الصحيحة + الشرح) حتى نعرض مراجعة صحيحة
 // عند العودة دون الاعتماد على كشف correctIndex من الباك اند. (صفر استعلامات إضافية — معالجة في المتصفح)
-function saveReviewLocally(examId: string, review: ReviewItem[]): void {
+//
+// المفاتيح مقيّدة بمالك الجهاز: بدون ذلك كان الطالب التالي يرى مراجعة (وأجوبة صحيحة)
+// الطالب السابق على نفس الموبايل. ونقرأ المفتاح القديم مرة واحدة للترحيل فقط.
+function examOwnerKey(ownerId?: number | null): string {
+  return ownerId ? String(ownerId) : 'anon';
+}
+
+function reviewKey(examId: string, ownerId?: number | null): string {
+  return `exam_review_${examOwnerKey(ownerId)}_${examId}`;
+}
+function legacyReviewKey(examId: string): string {
+  return `exam_review_${examId}`;
+}
+
+function saveReviewLocally(examId: string, ownerId: number | null | undefined, review: ReviewItem[]): void {
   try {
-    localStorage.setItem(`exam_review_${examId}`, JSON.stringify(review));
+    localStorage.setItem(reviewKey(examId, ownerId), JSON.stringify(review));
+    localStorage.removeItem(legacyReviewKey(examId));
   } catch {
     /* تجاهل أخطاء التخزين */
   }
 }
-function loadReviewLocally(examId: string): ReviewItem[] | null {
+function loadReviewLocally(examId: string, ownerId?: number | null): ReviewItem[] | null {
   try {
-    const raw = localStorage.getItem(`exam_review_${examId}`);
+    const key = reviewKey(examId, ownerId);
+    let raw = localStorage.getItem(key);
+    if (!raw) {
+      const legacy = localStorage.getItem(legacyReviewKey(examId));
+      if (legacy) {
+        // ترحيل مرة واحدة ثم حذف المفتاح المشترك.
+        localStorage.setItem(key, legacy);
+        localStorage.removeItem(legacyReviewKey(examId));
+        raw = legacy;
+      }
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ReviewItem[];
     if (!Array.isArray(parsed)) return null;
@@ -167,23 +192,36 @@ function loadReviewLocally(examId: string): ReviewItem[] | null {
 
 // ===== مسودة إجابات الامتحان الجاري: تبقى محفوظة بعد إعادة التحميل، وتُمحى عند التسليم =====
 
-function draftKey(examId: string): string {
+function draftKey(examId: string, ownerId?: number | null): string {
+  return `exam_draft_${examOwnerKey(ownerId)}_${examId}`;
+}
+function legacyDraftKey(examId: string): string {
   return `exam_draft_${examId}`;
 }
 
-function clearDraft(examId: string): void {
+function clearDraft(examId: string, ownerId?: number | null): void {
   try {
-    localStorage.removeItem(draftKey(examId));
+    localStorage.removeItem(draftKey(examId, ownerId));
+    localStorage.removeItem(legacyDraftKey(examId));
   } catch {
     /* تجاهل أخطاء التخزين */
   }
 }
 
 /** يقرأ إجابات محفوظة لامتحان جارٍ — مع تحقق كامل من الأنواع لمنع أي قيمة خاطئة. */
-function loadDraft(examId: string | undefined): ExamDraft {
+function loadDraft(examId: string | undefined, ownerId?: number | null): ExamDraft {
   if (!examId) return { answers: {}, essayAnswers: {} };
   try {
-    const raw = localStorage.getItem(draftKey(examId));
+    const key = draftKey(examId, ownerId);
+    let raw = localStorage.getItem(key);
+    if (!raw) {
+      const legacy = localStorage.getItem(legacyDraftKey(examId));
+      if (legacy) {
+        localStorage.setItem(key, legacy);
+        localStorage.removeItem(legacyDraftKey(examId));
+        raw = legacy;
+      }
+    }
     if (!raw) return { answers: {}, essayAnswers: {} };
     const parsed = JSON.parse(raw) as { answers?: Record<string, unknown>; essayAnswers?: Record<string, unknown> };
     if (!parsed || typeof parsed !== 'object') return { answers: {}, essayAnswers: {} };
@@ -395,9 +433,11 @@ export default function ExamTake() {
   const navigate = useNavigate();
   const applyExamResult = useAuthStore((s) => s.applyExamResult);
   const markExamPending = useAuthStore((s) => s.markExamPending);
+  const user = useAuthStore((s) => s.user);
+  const ownerId = user?.id ?? null;
   const [data, setData] = useState<ExamData | null>(null);
-  const [answers, setAnswers] = useState<Record<number, number>>(() => loadDraft(id).answers);
-  const [essayAnswers, setEssayAnswers] = useState<Record<number, string>>(() => loadDraft(id).essayAnswers);
+  const [answers, setAnswers] = useState<Record<number, number>>(() => loadDraft(id, ownerId).answers);
+  const [essayAnswers, setEssayAnswers] = useState<Record<number, string>>(() => loadDraft(id, ownerId).essayAnswers);
   const [result, setResult] = useState<Result | null>(null);
   const [pendingReview, setPendingReview] = useState(false);
   const [pointsGained, setPointsGained] = useState(0);
@@ -420,7 +460,7 @@ export default function ExamTake() {
     setError('');
     setReviewData(null);
     setShowSavedReview(false);
-    const draft = loadDraft(id);
+    const draft = loadDraft(id, ownerId);
     setAnswers(draft.answers);
     setEssayAnswers(draft.essayAnswers);
     api<ExamData>(`/api/exams/${id}`)
@@ -452,8 +492,8 @@ export default function ExamTake() {
           if (err.code === 'session_revoked') {
             setError('تم تسجيل الدخول من جهاز آخر. سيتم توجيهك لتسجيل الدخول.');
             if (id) {
-              clearDraft(id);
-              clearExamTimer(id);
+              clearDraft(id, ownerId);
+              clearExamTimer(id, ownerId);
             }
             setTimeout(() => {
               if (mountedRef.current) navigate('/login', { replace: true });
@@ -461,8 +501,8 @@ export default function ExamTake() {
           } else {
             setError('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.');
             if (id) {
-              clearDraft(id);
-              clearExamTimer(id);
+              clearDraft(id, ownerId);
+              clearExamTimer(id, ownerId);
             }
             setTimeout(() => {
               if (mountedRef.current) navigate('/login', { replace: true });
@@ -479,7 +519,7 @@ export default function ExamTake() {
       active = false;
       mountedRef.current = false;
     };
-  }, [id, applyExamResult, reloadKey]);
+  }, [id, applyExamResult, reloadKey, ownerId]);
 
   const answeredCount = data?.questions.filter((question) =>
     question.type === 'mcq' ? answers[question.id] !== undefined : !!essayAnswers[question.id]?.trim(),
@@ -508,30 +548,11 @@ export default function ExamTake() {
 
     // Validation: تأكد من إرسال essayAnswers دائماً (حتى لو فارغة)
     const essayQuestions = data?.questions.filter((q) => q.type === 'essay') ?? [];
-    const mcqQuestions = data?.questions.filter((q) => q.type === 'mcq') ?? [];
     const sanitizedEssayAnswers: Record<number, string> = {};
-    let hasEmptyEssay = false;
 
     for (const q of essayQuestions) {
       const answer = essayAnswers[q.id] ?? '';
       sanitizedEssayAnswers[q.id] = answer.trim();
-      if (!answer.trim()) hasEmptyEssay = true;
-    }
-
-    // Validation: التحقق من إجابات MCQ - على الأقل إجابة واحدة للامتحانات التي تحتوي MCQ فقط
-    const unansweredMcq = mcqQuestions.filter((q) => answers[q.id] === undefined).length;
-    const totalMcq = mcqQuestions.length;
-
-    // تنبيه إذا كانت هناك إجابات فارغة (لكن نسمح بالإرسال)
-    if (hasEmptyEssay && essayQuestions.length > 0) {
-      // لا نمنع الإرسال - الـ backend يتعامل مع الإجابات الفارغة (auto-finalize بصفر)
-      console.log('[ExamTake] Some essay answers are empty, will be auto-graded as 0');
-    }
-
-    // تحذير للأسئلة غير المجابة (للمعلومات فقط، لا نمنع الإرسال)
-    if (unansweredMcq > 0 || hasEmptyEssay) {
-      const totalUnanswered = unansweredMcq + (hasEmptyEssay ? essayQuestions.filter((q) => !essayAnswers[q.id]?.trim()).length : 0);
-      console.log(`[ExamTake] ${totalUnanswered} unanswered questions out of ${data?.questions.length ?? 0}`);
     }
 
     setSubmitting(true);
@@ -546,8 +567,8 @@ export default function ExamTake() {
       // تسليم امتحان = نشاط دراسي يحسب في سلسلة الحماس اليومية.
       touchStreak();
       if (id) {
-        clearDraft(id);
-        clearExamTimer(id);
+        clearDraft(id, ownerId);
+        clearExamTimer(id, ownerId);
       }
       if (res.status === 'pending_review') {
         markExamPending(Number(id));
@@ -558,7 +579,7 @@ export default function ExamTake() {
 
       setPendingReview(false);
       setResult(res);
-      if (data) saveReviewLocally(id, mergeReviewWithOptions(res.review, data.questions));
+      if (data) saveReviewLocally(id, ownerId, mergeReviewWithOptions(res.review, data.questions));
       const before = useAuthStore.getState().stats?.points ?? 0;
       const examPointsBefore = examPointsFromResults(useAuthStore.getState().examResults);
       applyExamResult({
@@ -587,8 +608,8 @@ export default function ExamTake() {
           setError('تم تسجيل الدخول من جهاز آخر. سيتم توجيهك لتسجيل الدخول.');
           // تنظيف المسودة والمؤقت قبل التوجيه
           if (id) {
-            clearDraft(id);
-            clearExamTimer(id);
+            clearDraft(id, ownerId);
+            clearExamTimer(id, ownerId);
           }
           setTimeout(() => {
             if (mountedRef.current) navigate('/login', { replace: true });
@@ -596,8 +617,8 @@ export default function ExamTake() {
         } else {
           setError('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.');
           if (id) {
-            clearDraft(id);
-            clearExamTimer(id);
+            clearDraft(id, ownerId);
+            clearExamTimer(id, ownerId);
           }
           setTimeout(() => {
             if (mountedRef.current) navigate('/login', { replace: true });
@@ -620,8 +641,8 @@ export default function ExamTake() {
 
   const retake = () => {
     if (id) {
-      clearDraft(id);
-      clearExamTimer(id);
+      clearDraft(id, ownerId);
+      clearExamTimer(id, ownerId);
     }
     setResult(null);
     setPointsGained(0);
@@ -667,6 +688,7 @@ export default function ExamTake() {
     examId: id,
     durationMinutes: data?.exam.timeLimit ?? null,
     active: attemptInProgress && !!data && !result && !pendingReview && !showSavedReview,
+    ownerId,
   });
 
   // التسليم التلقائي الموثوق: يعمل حتى في التبويبات الخلفية
@@ -756,7 +778,7 @@ export default function ExamTake() {
   // fallback: نبنيه في المتصفح من lastResult.answers — يُعرض دائماً (لا يختفي)،
   //           وتُحدَّد الإجابة الصحيحة ضمن المراجعة إن توفرت، وإلا نشير إلى عدم توفرها.
   const reviewSource = reviewData ?? data;
-  const localReviews = reviewSource.lastResult ? loadReviewLocally(String(id)) : null;
+  const localReviews = reviewSource.lastResult ? loadReviewLocally(String(id), ownerId) : null;
   const savedReview = localReviews && localReviews.length
     ? localReviews
     : reviewSource.lastResult?.answers

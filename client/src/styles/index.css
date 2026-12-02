@@ -325,6 +325,16 @@ html[lang='en'] body {
   backdrop-filter: blur(8px);
 }
 
+/*
+ * بطاقات المذكرات: نفس مظهر card-fire لكن بلا backdrop-filter.
+ * العشرات من البطاقات مع blur(8px) تُثقّل التمرير على الموبايل، والقائمة
+ * هنا طويلة بطبيعتها.
+ */
+.note-card {
+  background: linear-gradient(160deg, rgba(24, 24, 36, 0.92), rgba(14, 14, 22, 0.97));
+  border: 1px solid rgba(244, 63, 79, 0.14);
+}
+
 /* أرقام خطوات إرشادات تثبيت الموقع */
 .install-step {
   display: inline-flex;

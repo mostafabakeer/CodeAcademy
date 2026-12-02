@@ -2,6 +2,7 @@ import { SUPABASE_URL } from '../config';
 import { readStoredToken, writeStoredToken, clearStoredToken } from '../lib/sessionToken';
 import { clearSessionSnapshot, getSessionSnapshot } from '../lib/localStore';
 import { clearBootstrapCache } from '../lib/content';
+import { refreshContentSync, signalContentChange } from '../lib/contentSync';
 
 const AUTH_FAIL_KEY = 'dr_code_lastAuthFail';
 
@@ -470,6 +471,13 @@ export async function api<T = any>(path: string, options: ApiOptions = {}): Prom
     if (isAdminMutation) {
       const uid = getSessionSnapshot()?.user?.id ?? getCurrentUserId();
       clearBootstrapCache(uid || null);
+      // إبلاغ الواجهة فوراً (والتبويبات الأخرى عبر BroadcastChannel) بدل انتظار
+      // دورة الاستطلاع القادمة. هذا هو ما كان يجعل المحتوى المضاف لا يظهر.
+      const entity = route.startsWith('/admin/top-students')
+        ? 'top_students'
+        : route.replace(/^\/+/, '').split('/')[0] || 'content';
+      signalContentChange(entity);
+      refreshContentSync();
     }
     return parsed as T;
   }

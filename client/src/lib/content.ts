@@ -1,5 +1,5 @@
 import { api } from '../api/client';
-import { getCached, getCachedAge, getCachedStale, setCached, removeCached } from './cache';
+import { getCached, getCachedAge, getCachedStale, setCached, removeCached, removeCachedPrefix } from './cache';
 import { getAllVideoProgressLocal, type VideoProgressLocal } from './localStore';
 
 // ===== جلب المحتوى الكامل دفعة واحدة (bootstrap) مع كاش محلي =====
@@ -124,7 +124,8 @@ export interface BootstrapData {
   lessons: Lesson[];
   exams: Exam[];
   notes: Note[];
-  topStudents: TopStudent[];
+  /** لم يعد الخادم يرسله (صفحة الأوائل تستخدم /top-students) — يبقى اختيارياً للنسخ المخزّنة القديمة. */
+  topStudents?: TopStudent[];
   levels: { min: number; key: string; name: string; nameEn: string }[];
   grades: Record<string, { name: string; nameEn: string }>;
 }
@@ -302,16 +303,55 @@ export function patchBootstrap(userId: number, updater: (data: BootstrapData) =>
 }
 
 /**
- * تطبيق تحديث تفاؤلي (Optimistic Update) على الكيانات
+ * تطبيق تحديث تفاؤلي (Optimistic Update) على الكيانات.
+ * يُحدّث كاش bootstrap في الذاكرة/localStorage مباشرةً بدل انتظار الشبكة.
  */
 export function applyMutation(
   entity: 'lessons' | 'exams' | 'notes' | 'courses' | 'topStudents' | 'levels',
   action: 'insert' | 'update' | 'delete',
-  payload: any
+  payload: any,
+  userId?: number | null,
 ): void {
-  // يمكن تنفيذ تحديثات تفاؤلية هنا لتحديث الكاش فوراً
-  // مثال: عند إضافة درس جديد، إضافته للكاش قبل استجابة الخادم
-  console.log('[content] applyMutation:', entity, action, payload);
+  if (entity === 'topStudents') {
+    const list = getCachedStale<TopStudent[]>(TOP_KEY);
+    if (!list) return;
+    const id = Number(payload?.id);
+    if (!Number.isFinite(id)) return;
+    const next =
+      action === 'delete'
+        ? list.filter((s) => s.id !== id)
+        : action === 'update'
+          ? list.map((s) => (s.id === id ? { ...s, ...payload } : s))
+          : [...list, payload as TopStudent];
+    setCached(TOP_KEY, sortTopStudents(next));
+    return;
+  }
+
+  if (userId == null) return;
+  patchBootstrap(userId, (data) => {
+    const key = entity as 'lessons' | 'exams' | 'notes' | 'courses';
+    const list = (data[key] ?? []) as Array<{ id: number }>;
+    const id = Number(payload?.id);
+    if (!Number.isFinite(id)) return data;
+    const next =
+      action === 'delete'
+        ? list.filter((item) => item.id !== id)
+        : action === 'update'
+          ? list.map((item) => (item.id === id ? { ...item, ...payload } : item))
+          : [...list, payload];
+    return { ...data, [key]: next } as BootstrapData;
+  });
+}
+
+/**
+ * إبطال كاش «الأوائل» ولوحات الصدارة وترتيبي الشخصي.
+ * هذه مفاتيح منفصلة عن bootstrap، وكانت تبقى قديمة بعد أي تعديل من الأدمن.
+ */
+export function invalidateTopStudentCaches(): void {
+  removeCached(TOP_KEY);
+  removeCached(LATEST_TOP_KEY);
+  removeCached(LEADERBOARD_KEY);
+  removeCachedPrefix('myExamRank:');
 }
 
 /**
@@ -328,6 +368,7 @@ export function clearBootstrapCache(userId: number | null): void {
   }
   courseDetailCache.clear();
   lessonDetailCache.clear();
+  invalidateTopStudentCaches();
 }
 
 /* =================== بناء البيانات (من bootstrap + المشاهدة المحلية) =================== */
@@ -460,17 +501,38 @@ export interface ExamListItem extends Exam {
 /* =================== أوائل الطلبة (عام / متاح بدون اشتراك) =================== */
 
 const TOP_KEY = 'topStudents';
-const TOP_TTL = 5 * 60_000;
+/**
+ * كاش قصير (60 ثانية) بدل 5 دقائق: أي طالب جديد يظهر خلال دقيقة كحد أقصى،
+ * حتى لو تعذّر إبطال الكاش من حدث المزامنة. الطلب نفسه عام ورخيص ومخزّن
+ * على الخادم، فلا يزيد الضغط.
+ */
+const TOP_TTL = 60_000;
 
 export interface TopStudentsFilters {
   search?: string;
   grade?: string;
 }
 
+/** ترتيب ثابت: الرتبة أولاً، ثم الصف، ثم المعرّف ككسر تعادل. */
+export function sortTopStudents(list: TopStudent[]): TopStudent[] {
+  const gradeOrder = (grade: string): number => {
+    const index = (['bac1', 'bac2', 'cs'] as string[]).indexOf(grade);
+    return index === -1 ? 99 : index;
+  };
+  return [...list].sort((a, b) => {
+    const rankDiff = (Number(a.rank) || 0) - (Number(b.rank) || 0);
+    if (rankDiff !== 0) return rankDiff;
+    const gradeDiff = gradeOrder(a.grade) - gradeOrder(b.grade);
+    if (gradeDiff !== 0) return gradeDiff;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  });
+}
+
 export function loadTopStudents(filters: TopStudentsFilters = {}, force = false): Promise<TopStudent[]> {
   const { search, grade } = filters;
-  // لا نستخدم الكاش إذا كانت هناك فلاتر
-  if (!force && !search && !grade) {
+  // الفلتر 'all' لا يغيّر النتيجة عن عدم الفلتر — فليستفد من الكاش أيضاً.
+  const unfiltered = !grade || grade === 'all';
+  if (!force && !search && unfiltered) {
     const cached = getCached<TopStudent[]>(TOP_KEY, TOP_TTL);
     if (cached) return Promise.resolve(cached);
   }
@@ -482,13 +544,13 @@ export function loadTopStudents(filters: TopStudentsFilters = {}, force = false)
 
   return api<{ students: TopStudent[] }>(`/api/top-students${queryString}`)
     .then((d) => {
-      const students = Array.isArray(d?.students) ? d.students : [];
-      if (!search && !grade) setCached(TOP_KEY, students);
+      const students = sortTopStudents(Array.isArray(d?.students) ? d.students : []);
+      if (!search && unfiltered) setCached(TOP_KEY, students);
       return students;
     })
     .catch((e) => {
       const cached = getCachedStale<TopStudent[]>(TOP_KEY);
-      if (cached) return cached;
+      if (cached) return sortTopStudents(cached);
       throw e;
     });
 }
@@ -554,7 +616,7 @@ export interface ExamLeaderboard {
 }
 
 const LEADERBOARD_KEY = 'examLeaderboards';
-const LEADERBOARD_TTL = 5 * 60_000;
+const LEADERBOARD_TTL = 60_000;
 
 export function loadExamLeaderboards(force = false): Promise<ExamLeaderboard[]> {
   if (!force) {

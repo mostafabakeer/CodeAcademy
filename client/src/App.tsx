@@ -12,6 +12,7 @@ import NotificationPrompt from './components/NotificationPrompt';
 import { useLang } from './i18n';
 import { useSession } from './store/authStore';
 import { installSoundUnlock } from './lib/notificationSound';
+import { forceResetScrollLock } from './lib/scrollLock';
 
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
@@ -101,6 +102,19 @@ function Shell() {
 
 function AnimatedRoutes() {
   const location = useLocation();
+
+  // شبكة أمان: لو بقي قفل تمرير "يتيم" بعد تغيير الصفحة (لا مودال ولا شاشة
+  // إجراء ظاهرة في الـ DOM) نُرجِع الجسم لحالته الطبيعية. لا يمسّ أي قفل شرعي
+  // لأن كل الأقفال الشرعية مصحوبة بعنصر dialog أو شاشة إجراء.
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (document.body.getAttribute('data-scroll-lock') !== 'true') return;
+      if (document.querySelector('[role="dialog"], .action-overlay')) return;
+      forceResetScrollLock();
+    }, 700);
+    return () => window.clearTimeout(id);
+  }, [location.pathname]);
+
   return (
     <AnimatePresence mode="wait">
       <motion.div

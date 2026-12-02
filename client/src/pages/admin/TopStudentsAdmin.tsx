@@ -45,6 +45,15 @@ function getGradeOrder(grade: string): number {
   return order[grade] ?? 99;
 }
 
+/** ترتيب حتمي مطابق للخادم: الصف، ثم الرتبة، ثم المعرّف. */
+function compareStudents(a: TopStudent, b: TopStudent): number {
+  const gradeDiff = getGradeOrder(a.grade) - getGradeOrder(b.grade);
+  if (gradeDiff !== 0) return gradeDiff;
+  const rankDiff = (a.rank ?? 0) - (b.rank ?? 0);
+  if (rankDiff !== 0) return rankDiff;
+  return (a.id ?? 0) - (b.id ?? 0);
+}
+
 export default function TopStudentsAdmin() {
   const { t } = useLang();
   const run = useAction();
@@ -63,29 +72,25 @@ export default function TopStudentsAdmin() {
     if (loadAbortRef.current) {
       loadAbortRef.current.abort();
     }
-    loadAbortRef.current = new AbortController();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     setError('');
 
     try {
-      const response = await api<ApiResponse<TopStudent>>('/api/admin/top-students', {
-        signal: loadAbortRef.current.signal,
+      const response = await api<ApiResponse<TopStudent>>('/api/admin/top-students?limit=500', {
+        signal: controller.signal,
       });
-      if (loadAbortRef.current.signal.aborted) return;
+      if (controller.signal.aborted) return;
 
       const data = response.students ?? [];
-      // Sort by grade order, then by rank
-      const sorted = [...data].sort((a, b) => {
-        const gradeDiff = getGradeOrder(a.grade) - getGradeOrder(b.grade);
-        if (gradeDiff !== 0) return gradeDiff;
-        return (a.rank ?? 0) - (b.rank ?? 0);
-      });
-      setStudents(sorted);
+      // Sort by grade order, then by rank, then id
+      setStudents([...data].sort(compareStudents));
     } catch (e) {
-      if (loadAbortRef.current.signal.aborted) return;
+      if (controller.signal.aborted) return;
       setError((e as Error).message);
     } finally {
-      if (!loadAbortRef.current.signal.aborted) {
+      if (!controller.signal.aborted) {
         setLoading(false);
       }
     }
@@ -173,7 +178,7 @@ export default function TopStudentsAdmin() {
             });
             const updatedStudent = response.student;
             if (updatedStudent) {
-              setStudents((prev) => prev.map((s) => (s.id === editing.id ? updatedStudent : s)));
+              setStudents((prev) => prev.map((s) => (s.id === editing.id ? updatedStudent : s)).sort(compareStudents));
             }
           } else {
             const response = await api<ApiResponse<TopStudent>>('/api/admin/top-students', {
@@ -182,15 +187,7 @@ export default function TopStudentsAdmin() {
             });
             const newStudent = response.student;
             if (newStudent) {
-              setStudents((prev) => {
-                const next = [newStudent, ...prev];
-                // Re-sort
-                return next.sort((a, b) => {
-                  const gradeDiff = getGradeOrder(a.grade) - getGradeOrder(b.grade);
-                  if (gradeDiff !== 0) return gradeDiff;
-                  return (a.rank ?? 0) - (b.rank ?? 0);
-                });
-              });
+              setStudents((prev) => [newStudent, ...prev].sort(compareStudents));
             }
           }
           setOpen(false);

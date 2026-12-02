@@ -102,8 +102,6 @@ export async function uploadFile(
   const contentType = bucket === 'notes' ? 'application/pdf' : file.type || 'application/octet-stream';
 
   try {
-    console.log('[upload] Requesting signed URL for:', { bucket, fileName: file.name, contentType, fileSize: file.size, options });
-
     const signed = await api<SignedUpload>('/api/admin/upload-url', {
       method: 'POST',
       body: {
@@ -176,10 +174,7 @@ export async function uploadFile(
       }, UPLOAD_TIMEOUT_MS);
     });
 
-    console.log('[upload] Upload response status: 200');
-
     const resultPath = bucket === 'notes' ? signed.path : signed.publicUrl;
-    console.log('[upload] Success, path:', resultPath);
 
     notificationService.notify({
       type: bucket,

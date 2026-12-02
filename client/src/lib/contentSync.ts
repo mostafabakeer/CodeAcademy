@@ -1,18 +1,30 @@
 /* =================== Content Synchronization ===================
 
-مكتبة المزامنة الكاملة للمحتوى تدعم استراتيجيتين:
-1. Polling (الافتراضي): استطلاع كل 20 ثانية عند ظهور التبويب
-2. Realtime: اشتراك في Supabase Realtime (باستخدام VITE_SUPABASE_ANON_KEY)
+مزامنة المحتوى الحيّة — **وحدة واحدة مشتركة** لكل التطبيق.
+
+لماذا ليست Hook؟
+كانت النسخة السابقة تُصدَّر كدالة تستخدم `useState/useRef/useEffect` ثم
+تُنادى داخل `import().then(...)` من `useBootstrapData` — أي خارج دورة render
+لمكوّن React. النتيجة كانت `Invalid hook call` ورفض Promise غير معالج،
+فلم تبدأ المزامنة أبداً. كذلك كانت حلقة الاستطلاع لا تعيد جدولة نفسها لأن
+`abortCtrl.current` لم يُسنَد في أي مكان.
+
+الحل: مدير واحد على مستوى الوحدة (module-level):
+- مؤقّت واحد فقط لكل التطبيق مهما كان عدد الصفحات/المكوّنات المشتركة.
+- `AbortController` حقيقي يُلغى عند الإيقاف.
+- يتوقف فعلياً عندما يكون التبويب مخفياً، ويستعلم فوراً عند العودة.
+- `subscribeContentSync` تشترك في التغييرات، وتبدأ المزامنة تلقائياً.
 */
-import { useEffect, useState, useRef, useCallback } from 'react';
 
 const DEFAULT_POLLING_INTERVAL = 20_000; // 20 ثانية
 
 export type ContentSyncStrategy = 'polling' | 'realtime' | 'off';
 
+export type ContentChangeListener = (entity: string) => void;
+
 /**
  * يكتشف استراتيجية المزامنة بناءً على متغيرات البيئة.
- * يمكن استخدامه مباشرة في الاختبارات دون استدعاء хуки React.
+ * يمكن استخدامه مباشرة في الاختبارات دون استدعاء hooks React.
  */
 export function detectStrategy(): ContentSyncStrategy {
   if (typeof window !== 'undefined') {
@@ -26,251 +38,182 @@ export function detectStrategy(): ContentSyncStrategy {
   return 'polling';
 }
 
-/**
- * يبث تغيير محتوى عبر BroadcastChannel للتبويبات الأخرى.
- * يمكن استخدامه مباشرة في الاختبارات دون استدعاء хуки React.
- */
+/* ---------------- الحالة المشتركة ---------------- */
+
+const listeners = new Set<ContentChangeListener>();
+let started = false;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let inFlight: AbortController | null = null;
+let lastVersion: number | null = null;
+let visibilityBound = false;
+let intervalMs = DEFAULT_POLLING_INTERVAL;
+let channel: BroadcastChannel | null = null;
+
+/** قناة دائمة لاستقبال إشارات التبويبات الأخرى (بدل انتظار دورة الاستطلاع). */
+function openChannel(): void {
+  if (typeof window === 'undefined' || !window.BroadcastChannel || channel) return;
+  try {
+    channel = new BroadcastChannel('dr-content-sync');
+    channel.onmessage = (event: MessageEvent) => {
+      const entity = typeof event.data?.entity === 'string' && event.data.entity ? event.data.entity : 'content';
+      notify(entity);
+    };
+  } catch {
+    channel = null;
+  }
+}
+
+function closeChannel(): void {
+  try {
+    channel?.close();
+  } catch {
+    /* ignore */
+  }
+  channel = null;
+}
+
+function notify(entity: string): void {
+  listeners.forEach((listener) => {
+    try {
+      listener(entity);
+    } catch {
+      /* مستمع واحد لا يجوز أن يوقف الباقين */
+    }
+  });
+}
+
+/** يبث تغيير محتوى محلياً (تفاؤلي) ويُبلّغ التبويبات الأخرى عبر BroadcastChannel. */
 export function signalContentChange(entity: string): void {
   try {
     if (typeof window !== 'undefined' && window.BroadcastChannel) {
-      const channel = new BroadcastChannel('dr-content-sync');
-      channel.postMessage({ entity });
-      channel.close();
+      const bc = new BroadcastChannel('dr-content-sync');
+      bc.postMessage({ entity });
+      bc.close();
     }
-  } catch (e) {
-    // ignore
+  } catch {
+    /* ignore */
+  }
+  // التبويب الحالي لا يستلم رسالة BroadcastChannel التي أرسلها بنفسه.
+  notify(entity);
+}
+
+/** استعلام واحد عن نسخة المحتوى. */
+async function pollOnce(): Promise<void> {
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  if (inFlight) return;
+
+  const controller = new AbortController();
+  inFlight = controller;
+  try {
+    // استيراد ديناميكي لتجنّب الاعتماد الدائري مع api/client.
+    const { api } = await import('../api/client');
+    const res = await api<{ version?: number; entity?: string }>('/api/content-version', {
+      signal: controller.signal,
+    });
+    const version = Number(res?.version);
+    if (!Number.isFinite(version)) return;
+
+    if (lastVersion !== null && version !== lastVersion) {
+      notify(typeof res?.entity === 'string' && res.entity ? res.entity : 'content');
+    }
+    lastVersion = version;
+  } catch {
+    // فشل الشبكة/الإلغاء: نُبقي آخر نسخة معروفة ونحاول في الدورة القادمة.
+  } finally {
+    if (inFlight === controller) inFlight = null;
   }
 }
 
-export interface ContentSyncOptions {
-  strategy?: ContentSyncStrategy;
-  onChange?: (entity: string) => void;
-  pollingInterval?: number;
-}
-
-export interface ContentSyncState {
-  strategy: ContentSyncStrategy;
-  isConnected: boolean;
-  lastSyncAt: number | null;
-  lastKnownVersion: number | null;
-  error?: string | null;
-}
-
-export function initiateContentSync(
-  options: ContentSyncOptions = {}
-): {
-  state: ContentSyncState;
-  refresh: () => Promise<void>;
-  forceRefresh: () => void;
-  destroy: () => void;
-  addListener: (listener: (entity: string) => void) => () => void;
-  setStrategy: (strategy: ContentSyncStrategy) => void;
-} {
-  const {
-    strategy = detectStrategy(),
-    pollingInterval = DEFAULT_POLLING_INTERVAL,
-  } = options;
-
-  const [state, setState] = useState<ContentSyncState>(() => ({
-    strategy,
-    isConnected: false,
-    lastSyncAt: null,
-    lastKnownVersion: null,
-    error: undefined,
-  }));
-
-  const abortCtrl = useRef<AbortController | null>(null);
-  const pollTimeout = useRef<number | null>(null);
-  const realtimeChannel = useRef<any>(null);
-  const listenersRef = useRef<Set<(entity: string) => void>>(new Set());
-
-  // pollContent function
-  const pollContent = useCallback(async (): Promise<void> => {
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-      pollTimeout.current = window.setTimeout(pollContent, pollingInterval);
-      return;
-    }
-
-    try {
-      // dynamic import to avoid circular dependency
-      const apiModule = await import('../api/client');
-      const apiClient = apiModule.api;
-      const versionResp = await apiClient<{ version: number }>('/api/content-version', {
-        signal: abortCtrl.current?.signal,
-      });
-
-      if (versionResp?.version !== state.lastKnownVersion) {
-        setState((s) => ({
-          ...s,
-          lastSyncAt: Date.now(),
-          lastKnownVersion: versionResp.version,
-        }));
-        listenersRef.current.forEach((listener) => {
-          try {
-            listener('content');
-          } catch (e) {}
-        });
-      }
-    } catch (err) {
-      // ignore poll errors
-    } finally {
-      if (abortCtrl.current?.signal && !abortCtrl.current.signal.aborted) {
-        pollTimeout.current = window.setTimeout(pollContent, pollingInterval);
-      }
-    }
-  }, [pollingInterval, state.lastKnownVersion]);
-
-  // startPolling function
-  const startPolling = useCallback((): void => {
-    if (pollTimeout.current !== null) {
-      clearTimeout(pollTimeout.current);
-      pollTimeout.current = null;
-    }
-    pollContent();
-  }, [pollContent]);
-
-  // stopPolling function
-  const stopPolling = useCallback((): void => {
-    if (pollTimeout.current !== null) {
-      clearTimeout(pollTimeout.current);
-      pollTimeout.current = null;
-    }
-  }, []);
-
-  // connectRealtime
-  const connectRealtime = useCallback((): void => {
-    if (typeof window === 'undefined') return;
-    if (state.strategy !== 'realtime') return;
-
-    try {
-      const supabase: any = (window as any).supabase?.createClient
-        ? (window as any).supabase.createClient(
-            (window as any).SUPABASE_URL || '',
-            (window as any).VITE_SUPABASE_ANON_KEY || ''
-          )
-        : null;
-
-      if (!supabase) {
-        setState((s) => ({ ...s, isConnected: false, error: 'Supabase client not available' }));
-        startPolling();
-        return;
-      }
-
-      realtimeChannel.current = supabase
-        .channel('content')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'content_events',
-          },
-          (payload: any) => {
-            handleContentChange(payload, listenersRef);
-          }
-        )
-        .subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') {
-            setState((s) => ({ ...s, isConnected: true, error: undefined }));
-          } else {
-            setState((s) => ({ ...s, isConnected: false, error: 'Realtime failed' }));
-            startPolling();
-          }
-        });
-    } catch (err) {
-      console.error('[contentSync] Realtime error:', err);
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      setState((s) => ({ ...s, isConnected: false, error: msg }));
-      startPolling();
-    }
-  }, [state.strategy, startPolling]);
-
-  function handleContentChange(
-    payload: any,
-    listenersRef: React.MutableRefObject<Set<(entity: string) => void>>
-  ): void {
-    try {
-      const { kind, entity, entity_id } = payload.new || {};
-      if (!entity || entity_id === null) return;
-
-      listenersRef.current.forEach((listener) => {
-        try {
-          listener(entity);
-        } catch (e) {
-          // ignore
-        }
-      });
-    } catch (err) {
-      console.error('[contentSync] handleContentChange error:', err);
-    }
+function clearTimer(): void {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
   }
+}
 
-  // setStrategy function
-  const setStrategy = useCallback(
-    (newStrategy: ContentSyncStrategy): void => {
-      setState({ strategy: newStrategy, isConnected: false, lastSyncAt: null, lastKnownVersion: null, error: undefined });
+async function loop(): Promise<void> {
+  if (!started) return;
+  await pollOnce();
+  if (!started) return;
+  // مخفي الآن؟ لا نجدول مؤقّتاً — onVisibilityChange يعيد التشغيل عند العودة.
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  clearTimer();
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    void loop();
+  }, intervalMs);
+}
 
-      if (newStrategy === 'realtime') {
-        connectRealtime();
-      } else if (newStrategy === 'polling') {
-        startPolling();
-      } else {
-        stopPolling();
-        if (realtimeChannel.current) {
-          try { realtimeChannel.current.unsubscribe(); } catch (e) {}
-          realtimeChannel.current = null;
-        }
-      }
-    },
-    [connectRealtime, startPolling, stopPolling]
-  );
+function onVisibilityChange(): void {
+  if (!started) return;
+  if (document.visibilityState === 'visible') {
+    // العودة للتبويب: استعلم فوراً بدل انتظار بقية الدورة.
+    clearTimer();
+    void loop();
+  } else {
+    // مخفي: أوقف المؤقّت حتى لا نستهلك بطارية/شبكة بلا داعٍ.
+    clearTimer();
+  }
+}
 
-  // refresh function
-  const refresh = useCallback(async (): Promise<void> => {
-    await pollContent();
-  }, [pollContent]);
+function bindVisibility(): void {
+  if (visibilityBound || typeof document === 'undefined') return;
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  visibilityBound = true;
+}
 
-  // forceRefresh function
-  const forceRefresh = useCallback((): void => {
-    // Trigger manual refresh
-  }, []);
+function unbindVisibility(): void {
+  if (!visibilityBound || typeof document === 'undefined') return;
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  visibilityBound = false;
+}
 
-  // Initialize
-  useEffect(() => {
-    if (strategy === 'realtime') {
-      connectRealtime();
-    } else if (strategy === 'polling') {
-      startPolling();
-    }
-    // 'off': لا تفعل شيئاً
+/** يبدأ المزامنة مرة واحدة فقط. الاستدعاء المتكرر آمن ولا يضيف مؤقّتات. */
+export function startContentSync(options: { intervalMs?: number } = {}): void {
+  if (typeof window === 'undefined') return;
+  if (options.intervalMs && options.intervalMs >= 5_000) intervalMs = options.intervalMs;
+  if (started) return;
+  if (detectStrategy() === 'off') return;
 
-    return () => {
-      stopPolling();
-      if (realtimeChannel.current) {
-        try { realtimeChannel.current.unsubscribe(); } catch (e) {}
-        realtimeChannel.current = null;
-      }
-      listenersRef.current.clear();
-    };
-  }, [strategy, pollingInterval, connectRealtime, startPolling, stopPolling]);
+  started = true;
+  // لا نصفّر lastVersion: لو تغيّر المحتوى أثناء توقّف المزامنة (تنقّل/خروج)
+  // نكتشفه في أول استعلام بعد العودة بدل تفويته.
+  openChannel();
+  bindVisibility();
+  void loop();
+}
 
-  // Return public API
-  return {
-    state,
-    refresh,
-    forceRefresh,
-    destroy: () => {
-      stopPolling();
-      if (realtimeChannel.current) {
-        try { realtimeChannel.current.unsubscribe(); } catch (e) {}
-        realtimeChannel.current = null;
-      }
-      listenersRef.current.clear();
-    },
-    addListener: (listener: (entity: string) => void) => {
-      listenersRef.current.add(listener);
-      return () => listenersRef.current.delete(listener);
-    },
-    setStrategy,
+/** يوقف المزامنة ويلغي أي طلب جارٍ. */
+export function stopContentSync(): void {
+  started = false;
+  clearTimer();
+  inFlight?.abort();
+  inFlight = null;
+  closeChannel();
+  unbindVisibility();
+}
+
+/**
+ * يشترك في تغييرات المحتوى ويبدأ المزامنة تلقائياً.
+ * يعيد دالة إلغاء الاشتراك (آمنة للاستدعاء أكثر من مرة).
+ */
+export function subscribeContentSync(listener: ContentChangeListener): () => void {
+  listeners.add(listener);
+  startContentSync();
+  return () => {
+    listeners.delete(listener);
+    // لا مستمعين (تسجيل خروج/إغلاق آخر صفحة) ⇒ أوقف الاستطلاع بدل إرسال طلبات بلا فائدة.
+    if (listeners.size === 0) stopContentSync();
   };
+}
+
+/** استعلام فوري (مثلاً بعد نجاح عملية أدمن). */
+export function refreshContentSync(): void {
+  if (!started) {
+    // لا مستمعين ⇒ لا داعي لبدء استطلاع لا يستهلكه أحد.
+    if (listeners.size > 0) startContentSync();
+    return;
+  }
+  clearTimer();
+  void loop();
 }

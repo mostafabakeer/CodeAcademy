@@ -70,6 +70,13 @@ export default function KenBurnsSpotlight({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    // لا نرسم ولا نستدعي rAF إلا أثناء التحويم — كان يعمل 60 إطاراً/ثانية دائماً
+    // حتى والمؤشر خارج البطاقة (استهلاك CPU/بطارية بلا فائدة).
+    if (!isHovering) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
     const resizeCanvas = () => {
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -127,6 +134,7 @@ export default function KenBurnsSpotlight({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('resize', resizeCanvas);
       cancelAnimationFrame(rafRef.current);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
   }, [reducedMotion, imagesLoaded, isHovering, highlightImage]);
 

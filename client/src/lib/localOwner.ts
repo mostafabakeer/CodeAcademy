@@ -1,6 +1,6 @@
 import { getLocal, setLocal } from './storage';
 import { clearAllFiles } from './localFileSystem';
-import { clearAllDrafts, clearAllVideoProgress, clearExamReviews, clearOfflineQueue } from './localStore';
+import { clearAllDrafts, clearAllVideoProgress, clearExamArtifacts, clearOfflineQueue } from './localStore';
 import { resetStreak } from './streak';
 import { forgetPushEndpoint } from './pushNotifications';
 
@@ -32,7 +32,7 @@ export async function claimLocalData(userId: number): Promise<boolean> {
     await clearAllFiles();
     clearAllVideoProgress();
     clearAllDrafts();
-    clearExamReviews();
+    clearExamArtifacts();
     clearOfflineQueue();
     // سلسلة الحماس تخص الحساب السابق — لا نُظهرها للحساب الجديد.
     resetStreak();

@@ -536,7 +536,9 @@ function courseToRow(c: Partial<Course>): Record<string, any> {
 export async function listCourses(): Promise<Course[]> {
   // Selective projection: جلب الحقول المطلوبة فقط لتقليل حمولة الشبكة ~60%
   const fields = 'id,title,title_en,description,description_en,image,grade,"order",created_at';
-  const { data } = await sb.from('courses').select(fields).order('order', { ascending: true });
+  const { data } = await sb.from('courses').select(fields)
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(courseFromRow);
 }
 
@@ -546,7 +548,8 @@ export async function listCoursesByGrade(grade: string): Promise<Course[]> {
   const { data } = await sb.from('courses')
     .select(fields)
     .or(`grade.is.null,grade.eq.all,grade.eq.${grade}`)
-    .order('order', { ascending: true });
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(courseFromRow);
 }
 
@@ -624,7 +627,9 @@ function lessonToRow(l: Partial<Lesson>): Record<string, any> {
 export async function listAllLessons(): Promise<Lesson[]> {
   // Selective projection
   const fields = 'id,course_id,title,title_en,video_type,video_url,duration,description,description_en,grade,"order",created_at';
-  const { data } = await sb.from('lessons').select(fields).order('order', { ascending: true });
+  const { data } = await sb.from('lessons').select(fields)
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(lessonFromRow);
 }
 
@@ -634,7 +639,8 @@ export async function listLessonsByGrade(grade: string): Promise<Lesson[]> {
   const { data } = await sb.from('lessons')
     .select(fields)
     .or(`grade.is.null,grade.eq.all,grade.eq.${grade}`)
-    .order('order', { ascending: true });
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(lessonFromRow);
 }
 
@@ -1280,7 +1286,9 @@ function noteToRow(n: Partial<Note>): Record<string, any> {
 export async function listNotes(): Promise<Note[]> {
   // Selective projection
   const fields = 'id,course_id,title,title_en,body,body_en,image,pdf,grade,"order",created_at';
-  const { data } = await sb.from('notes').select(fields).order('order', { ascending: true });
+  const { data } = await sb.from('notes').select(fields)
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(noteFromRow);
 }
 
@@ -1290,7 +1298,8 @@ export async function listNotesByGrade(grade: string): Promise<Note[]> {
   const { data } = await sb.from('notes')
     .select(fields)
     .or(`grade.is.null,grade.eq.all,grade.eq.${grade}`)
-    .order('order', { ascending: true });
+    .order('order', { ascending: true })
+    .order('id', { ascending: false });
   return (data ?? []).map(noteFromRow);
 }
 
@@ -1348,9 +1357,14 @@ function topToRow(t: Partial<TopStudent>): Record<string, any> {
 }
 
 export async function listTopStudents(): Promise<TopStudent[]> {
-  // Selective projection
+  // Selective projection + ترتيب حتمي: الصف، ثم الرتبة، ثم المعرّف.
+  // بدون ORDER BY كان ترتيب الصفوف غير مضمون، فتظهر «الأوائل» بترتيب عشوائي
+  // يختلف بين الطلبات (وقد يبدو الطالب المضاف مفقوداً).
   const fields = 'id,name,image,rank,grade,created_at';
-  const { data } = await sb.from('top_students').select(fields);
+  const { data } = await sb.from('top_students').select(fields)
+    .order('grade', { ascending: true })
+    .order('rank', { ascending: true })
+    .order('id', { ascending: true });
   return (data ?? []).map(topFromRow);
 }
 

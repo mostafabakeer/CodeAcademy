@@ -8,36 +8,52 @@ interface DeadlineEntry {
   deadline: number;
 }
 
-function timerKey(examId: string): string {
+function timerKey(examId: string, ownerId?: number | null): string {
+  // مفتاح لكل مستخدم: وإلا استأنف الطالب التالي على نفس الجهاز عدّاد الطالب السابق.
+  return `${TIMER_PREFIX}${ownerId ?? 'anon'}:${examId}`;
+}
+
+function legacyTimerKey(examId: string): string {
   return TIMER_PREFIX + examId;
 }
 
-function rawTimerKey(examId: string): string {
-  return STORAGE_ROOT + timerKey(examId);
+function rawTimerKey(examId: string, ownerId?: number | null): string {
+  return STORAGE_ROOT + timerKey(examId, ownerId);
 }
 
-function readDeadline(examId: string): number | null {
-  const raw = getLocal(timerKey(examId));
-  if (!raw) return null;
-  try {
-    const entry = JSON.parse(raw) as DeadlineEntry;
-    if (typeof entry?.deadline === 'number' && Number.isFinite(entry.deadline)) {
-      return entry.deadline;
+function readDeadline(examId: string, ownerId?: number | null): number | null {
+  const parse = (raw: string | null): number | null => {
+    if (!raw) return null;
+    try {
+      const entry = JSON.parse(raw) as DeadlineEntry;
+      if (typeof entry?.deadline === 'number' && Number.isFinite(entry.deadline)) return entry.deadline;
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* ignore */
+    return null;
+  };
+
+  const current = parse(getLocal(timerKey(examId, ownerId)));
+  if (current !== null) return current;
+
+  // ترحيل المفتاح القديم (بلا مالك) مرة واحدة حتى لا يفقد الطالب وقته المتبقي.
+  const legacy = parse(getLocal(legacyTimerKey(examId)));
+  if (legacy !== null) {
+    writeDeadline(examId, ownerId, legacy);
+    removeLocal(legacyTimerKey(examId));
   }
-  return null;
+  return legacy;
 }
 
-function writeDeadline(examId: string, deadline: number): void {
+function writeDeadline(examId: string, ownerId: number | null | undefined, deadline: number): void {
   const entry: DeadlineEntry = { deadline };
-  setLocal(timerKey(examId), JSON.stringify(entry));
+  setLocal(timerKey(examId, ownerId), JSON.stringify(entry));
 }
 
 /** يُستدعى عند التسليم الناجح أو بدء محاولة جديدة لمسح أي مهلة قديمة. */
-export function clearExamTimer(examId: string): void {
-  removeLocal(timerKey(examId));
+export function clearExamTimer(examId: string, ownerId?: number | null): void {
+  removeLocal(timerKey(examId, ownerId));
+  removeLocal(legacyTimerKey(examId));
 }
 
 /** تنسيق ثابت حصري للعرض: `MM:SS` أو `H:MM:SS`. */
@@ -57,6 +73,8 @@ interface UseExamDeadlineOptions {
   durationMinutes: number | null | undefined;
   /** هل المستخدم في طور أداء فعلي للامتحان الآن (لا مراجعة/نتيجة/شاشة ترحيب). */
   active: boolean;
+  /** معرّف المستخدم لعزل المهلة بين الحسابات على نفس الجهاز. */
+  ownerId?: number | null;
 }
 
 /**
@@ -69,6 +87,7 @@ export function useExamDeadline({
   examId,
   durationMinutes,
   active,
+  ownerId = null,
 }: UseExamDeadlineOptions): { deadline: number | null } {
   const [deadline, setDeadline] = useState<number | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -83,9 +102,9 @@ export function useExamDeadline({
       setDeadline(null);
       return;
     }
-    const saved = readDeadline(examId);
+    const saved = readDeadline(examId, ownerId);
     const next = saved ?? Date.now() + durationMinutes * 60_000;
-    if (!saved) writeDeadline(examId, next);
+    if (!saved) writeDeadline(examId, ownerId, next);
     setDeadline(next);
 
     // نحسب الوقت المتبقي ونضبط setTimeout واحد فقط
@@ -104,19 +123,19 @@ export function useExamDeadline({
         timeoutRef.current = null;
       }
     };
-  }, [examId, durationMinutes, active]);
+  }, [examId, durationMinutes, active, ownerId]);
 
-  // مزامنة دفاعية بين التبويبات: إذا تغيّرت المهلة في تبويب آخر نتبنّاها.
+  // مزامنة دفاعية بين التبويبات لنفس المستخدم: إذا تغيّرت المهلة نتبنّاها.
   useEffect(() => {
     if (!examId) return;
+    const key = rawTimerKey(examId, ownerId);
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key !== rawTimerKey(examId)) return;
-      const d = readDeadline(examId);
-      if (d) setDeadline(d);
+      if (!e.key || e.key !== key) return;
+      setDeadline(readDeadline(examId, ownerId));
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [examId]);
+  }, [examId, ownerId]);
 
   return { deadline };
 }
@@ -193,21 +212,4 @@ export function useExamAutoSubmit(
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [enabled, deadline, isSubmitting, checkExpired]);
-
-  // Storage event: مزامنة بين التبويبات (إذا تم التسليم في تبويب آخر)
-  useEffect(() => {
-    if (!enabled || !deadline) return;
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'exam_auto_submit_trigger' && e.newValue) {
-        const data = JSON.parse(e.newValue);
-        if (data.examId === deadline && !submittedRef.current) {
-          checkExpired();
-        }
-      }
-    };
-
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, [enabled, deadline, checkExpired]);
 }

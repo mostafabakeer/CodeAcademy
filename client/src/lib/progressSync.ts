@@ -132,6 +132,7 @@ export function pullProgress(userId: number, opts: { force?: boolean } = {}): Pr
   pulledForUser = userId;
 
   pullPromise = (async () => {
+    let succeeded = false;
     try {
       const res = await api<{ progress: { lessonId: number; secondsWatched: number }[] }>('/api/progress');
       let changed = false;
@@ -157,10 +158,15 @@ export function pullProgress(userId: number, opts: { force?: boolean } = {}): Pr
       if (changed && typeof window !== 'undefined') {
         window.dispatchEvent(new Event(PROGRESS_PULLED_EVENT));
       }
+      succeeded = true;
       return changed;
     } catch {
       // الشبكة غير متاحة — لا نغيّر شيئاً، والبيانات المحلية كافية للعمل.
       return false;
+    } finally {
+      // فشل الجلب يجب ألا يُثبّت «تم الجلب لهذا المستخدم»، وإلا لن تُعاد المحاولة
+      // أبداً في هذه الجلسة ويبقى التقدّم صفراً على جهاز جديد.
+      if (!succeeded && pulledForUser === userId) pulledForUser = null;
     }
   })();
 

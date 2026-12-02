@@ -2,7 +2,9 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useLang } from '../i18n';
-import { loadTopStudents, loadLatestExamTop, loadExamLeaderboards, type TopStudent, type LatestExamTop, type ExamLeaderboard } from '../lib/content';
+import { useUser } from '../store/authStore';
+import { loadTopStudents, loadLatestExamTop, loadExamLeaderboards, sortTopStudents, type TopStudent, type LatestExamTop, type ExamLeaderboard } from '../lib/content';
+import { subscribeContentSync } from '../lib/contentSync';
 import Sparkles from '../components/Sparkles';
 import DoctorCode from '../components/DoctorCode';
 import Seo from '../components/Seo';
@@ -11,6 +13,7 @@ import { GRADE_ACCENT, GRADE_KEYS, GRADE_LABEL_KEY } from '../lib/grades';
 
 export default function TopStudentsPublic() {
   const { t, lang } = useLang();
+  const user = useUser();
   const navigate = useNavigate();
   const [students, setStudents] = useState<TopStudent[]>([]);
   const [latestTop, setLatestTop] = useState<Record<string, LatestExamTop>>({});
@@ -20,6 +23,8 @@ export default function TopStudentsPublic() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState('all');
+  /** يزداد عند وصول حدث تغيير محتوى ⇒ إعادة جلب متجاوزةً الكاش. */
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // Debounce search
   useEffect(() => {
@@ -27,14 +32,26 @@ export default function TopStudentsPublic() {
     return () => clearTimeout(timer);
   }, [search]);
 
+  // أي إضافة/تعديل/حذف في «الأوائل» أو الامتحانات تُحدّث الصفحة فوراً.
+  // للمستخدم المسجّل فقط: الزائر العام لا يملك جلسة، فلا نطلق استطلاعاً يرفض بـ401.
+  useEffect(() => {
+    if (!user) return;
+    return subscribeContentSync((entity) => {
+      if (entity === 'top_students' || entity === 'exams' || entity === 'content') {
+        setRefreshTick((n) => n + 1);
+      }
+    });
+  }, [user]);
+
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError('');
+    const force = refreshTick > 0;
     Promise.allSettled([
-      loadTopStudents({ search: debouncedSearch, grade: gradeFilter }),
-      loadLatestExamTop(),
-      loadExamLeaderboards()
+      loadTopStudents({ search: debouncedSearch, grade: gradeFilter }, force),
+      loadLatestExamTop(force),
+      loadExamLeaderboards(force)
     ])
       .then(([s, l, b]) => {
         if (!alive) return;
@@ -49,9 +66,9 @@ export default function TopStudentsPublic() {
     return () => {
       alive = false;
     };
-  }, [debouncedSearch, gradeFilter]);
+  }, [debouncedSearch, gradeFilter, refreshTick]);
 
-  const all = useMemo(() => students.slice().sort((a, b) => a.rank - b.rank), [students]);
+  const all = useMemo(() => sortTopStudents(students), [students]);
 
   const handleLogin = () => navigate('/login');
   const handleRegister = () => navigate('/register');

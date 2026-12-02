@@ -8,10 +8,12 @@ import {
   loadTopStudents,
   loadLatestExamTop,
   loadMyExamRank,
+  sortTopStudents,
   type TopStudent,
   type LatestExamTop,
   type MyExamRank,
 } from '../lib/content';
+import { subscribeContentSync } from '../lib/contentSync';
 import { StaleNotice, LoadError } from '../components/PageStatus';
 import { GRADE_ACCENT, GRADE_KEYS, gradeLabelKey } from '../lib/grades';
 import DoctorCode from '../components/DoctorCode';
@@ -41,16 +43,28 @@ export default function TopStudentsPrivate() {
   const [loadingRank, setLoadingRank] = useState(true);
   const [topError, setTopError] = useState('');
   const [rankError, setRankError] = useState('');
+  /** يزداد عند وصول حدث تغيير محتوى ⇒ إعادة جلب متجاوزةً الكاش. */
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const userId = user?.id ?? null;
   const grade = user?.grade;
+
+  useEffect(() => {
+    if (userId == null) return;
+    return subscribeContentSync((entity) => {
+      if (entity === 'top_students' || entity === 'exams' || entity === 'content') {
+        setRefreshTick((n) => n + 1);
+      }
+    });
+  }, [userId]);
 
   // أوائل الموقع + أوائل آخر امتحان (عامّتان، بلا كاش متبادل مع الترتيب الشخصي)
   useEffect(() => {
     let alive = true;
     setLoadingTop(true);
     setTopError('');
-    Promise.all([loadTopStudents(), loadLatestExamTop()])
+    const force = refreshTick > 0;
+    Promise.all([loadTopStudents({}, force), loadLatestExamTop(force)])
       .then(([s, l]) => {
         if (!alive) return;
         setSiteTop(s);
@@ -65,9 +79,9 @@ export default function TopStudentsPrivate() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [refreshTick]);
 
-  // ترتيبي الحقيقي في آخر امتحان — يُعاد تحميله عند تغيّر المستخدم
+  // ترتيبي الحقيقي في آخر امتحان — يُعاد تحميله عند تغيّر المستخدم أو المحتوى
   useEffect(() => {
     if (userId == null) {
       setMyRank(EMPTY_RANK);
@@ -77,7 +91,7 @@ export default function TopStudentsPrivate() {
     let alive = true;
     setLoadingRank(true);
     setRankError('');
-    loadMyExamRank(userId, true)
+    loadMyExamRank(userId, refreshTick > 0)
       .then((r) => {
         if (alive) setMyRank(r);
       })
@@ -90,9 +104,9 @@ export default function TopStudentsPrivate() {
     return () => {
       alive = false;
     };
-  }, [userId]);
+  }, [userId, refreshTick]);
 
-  const allSiteTop = useMemo(() => siteTop.slice().sort((a, b) => a.rank - b.rank), [siteTop]);
+  const allSiteTop = useMemo(() => sortTopStudents(siteTop), [siteTop]);
   const watchHours = stats ? Math.round(stats.watchRatio * (stats.totalLessons * 10)) / 10 : 0;
 
   const examName = myRank && (lang === 'ar' || !myRank.examTitleEn) ? myRank.examTitle : myRank?.examTitleEn || myRank?.examTitle;

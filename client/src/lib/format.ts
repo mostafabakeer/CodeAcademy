@@ -36,3 +36,23 @@ export function watchedOf(watchedSeconds: number, durationSeconds: number, t: Tr
     total: formatClock(durationSeconds),
   });
 }
+
+const MB = 1024 * 1024;
+
+/** حجم ملف مقروء: 0.85 MB · 12.4 MB · 140 MB */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / MB;
+  if (mb >= 100) return `${Math.round(mb)} MB`;
+  if (mb >= 10) return `${mb.toFixed(1)} MB`;
+  return `${mb.toFixed(2)} MB`;
+}
+
+/** سرعة نقل مقروءة: 850 KB/s · 2.1 MB/s · 18 MB/s */
+export function formatSpeed(bytesPerSecond: number): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
+  const mbps = bytesPerSecond / MB;
+  if (mbps >= 10) return `${mbps.toFixed(0)} MB/s`;
+  if (mbps >= 1) return `${mbps.toFixed(1)} MB/s`;
+  return `${Math.max(1, Math.round(bytesPerSecond / 1024))} KB/s`;
+}

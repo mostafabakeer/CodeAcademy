@@ -241,6 +241,29 @@ export function clearExamReviews(): void {
   }
 }
 
+/**
+ * يمسح كل آثار الامتحانات المحلية: المسودات، المراجعات، ومهل العدّاد.
+ * كانت هذه المفاتيح خارج بادئة `codeacademy_` فلا يطالها clearAllDrafts،
+ * فكان الطالب التالي على نفس الجهاز يرى إجابات/مراجعة الطالب السابق.
+ */
+export function clearExamArtifacts(): void {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (
+        key.startsWith('exam_draft_') ||
+        key.startsWith('exam_review_') ||
+        key.startsWith('codeacademy_exam_timer:')
+      ) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function getSessionSnapshot(): SessionSnapshot | null {
   const raw = getLocal(SESSION_KEY);
   if (!raw) return null;

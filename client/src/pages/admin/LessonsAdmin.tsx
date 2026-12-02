@@ -32,6 +32,15 @@ interface Lesson {
 
 const empty = { courseId: 0, title: '', titleEn: '', videoType: 'youtube' as 'youtube' | 'upload', videoUrl: '', duration: 0, description: '', order: 0, grade: 'all' };
 
+/** نفس ترتيب الخادم: order تصاعدياً ثم id تنازلياً (الأحدث أولاً عند التساوي). */
+function sortLessons(list: Lesson[]): Lesson[] {
+  return [...list].sort((a, b) => {
+    const orderDiff = (a.order ?? 0) - (b.order ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return (b.id ?? 0) - (a.id ?? 0);
+  });
+}
+
 export default function LessonsAdmin() {
   const { t, lang } = useLang();
   const run = useAction();
@@ -48,7 +57,7 @@ export default function LessonsAdmin() {
     try {
       const d = await api<{ lessons: Lesson[]; courses: Course[] }>('/api/admin/lessons');
       setCourses(d.courses);
-      setLessons(d.lessons);
+      setLessons(sortLessons(d.lessons));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -115,13 +124,13 @@ export default function LessonsAdmin() {
               method: 'PUT',
               body: JSON.stringify(body),
             });
-            setLessons((prev) => prev.map((l) => (l.id === editing.id ? { ...l, ...d.lesson } : l)));
+            setLessons((prev) => sortLessons(prev.map((l) => (l.id === editing.id ? { ...l, ...d.lesson } : l))));
           } else {
             const d = await api<{ lesson: Lesson }>('/api/lessons', {
               method: 'POST',
               body: JSON.stringify(body),
             });
-            setLessons((prev) => [...prev, d.lesson]);
+            setLessons((prev) => sortLessons([...prev, d.lesson]));
           }
           setOpen(false);
         },

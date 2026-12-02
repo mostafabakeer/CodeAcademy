@@ -2,7 +2,9 @@
 import { Link, useParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useLang } from '../i18n';
+import { useUser } from '../store/authStore';
 import { loadTopStudents, type TopStudent } from '../lib/content';
+import { subscribeContentSync } from '../lib/contentSync';
 import Sparkles from '../components/Sparkles';
 import Seo from '../components/Seo';
 
@@ -14,22 +16,45 @@ const RANK_LABEL: Record<string, { ar: string; en: string }> = {
 
 export default function TopStudentCertificate() {
   const { t, lang } = useLang();
+  const user = useUser();
   const { id } = useParams<{ id: string }>();
   const [student, setStudent] = useState<TopStudent | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    loadTopStudents()
+    if (!user) return;
+    return subscribeContentSync((entity) => {
+      if (entity === 'top_students' || entity === 'content') setRefreshTick((n) => n + 1);
+    });
+  }, [user]);
+
+  useEffect(() => {
+    let alive = true;
+    loadTopStudents({}, refreshTick > 0)
       .then((students) => {
+        if (!alive) return;
         const found = students.find((s) => s.id === Number(id));
-        if (!found) setError(t('top.empty'));
-        else setStudent(found);
+        if (!found) {
+          setStudent(null);
+          setError(t('top.empty'));
+        } else {
+          setStudent(found);
+          setError('');
+        }
       })
-      .catch((e) => setError((e as Error).message))
-      .finally(() => setLoading(false));
-  }, [id, t]);
+      .catch((e) => {
+        if (alive) setError((e as Error).message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id, t, refreshTick]);
 
   const share = async () => {
     const url = window.location.href;

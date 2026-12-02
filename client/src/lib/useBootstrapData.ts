@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   bootstrapAgeMs,
   getBootstrapSync,
+  invalidateTopStudentCaches,
   loadBootstrap,
   MEMORY_CACHE_TTL,
   type BootstrapData,
 } from './content';
+import { subscribeContentSync } from './contentSync';
 import { useToastStore } from '../store/toastStore';
 
 /** بعد هذه المدة نعتبر المحتوى قديماً بما يكفي للتحديث في الخلفية. */
@@ -25,7 +27,8 @@ export interface BootstrapState {
  * - القيمة الابتدائية تأتي فورًا من آخر نسخة محفوظة (localStorage) حتى لو انتهت صلاحيتها.
  * - ثم يُحدَّث من الشبكة في الخلفية دون إفراغ الصفحة.
  * - فشل التحديث لا يمسح البيانات — يُعاد الخطأ فقط ليُعرض بتنبيه مع إعادة محاولة.
- * - يدعم المزامنة الفورية عبر Polling/Realtime.
+ * - التحديث الحيّ يأتي من مدير مزامنة واحد على مستوى التطبيق (contentSync)،
+ *   فلا يفتح كل مكوّن حلقة استطلاع خاصة به.
  */
 export function useBootstrapData(userId: number | null | undefined): BootstrapState {
   const [data, setData] = useState<BootstrapData | null>(() => (userId != null ? getBootstrapSync(userId) : null));
@@ -35,7 +38,7 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const idRef = useRef<number | null | undefined>(userId);
   const abortRef = useRef<AbortController | null>(null);
-  const syncUnsubscribeRef = useRef<(() => void) | null>(null);
+  const syncAbortRef = useRef<AbortController | null>(null);
   const toast = useToastStore((s) => s.push);
 
   const run = useCallback(
@@ -43,22 +46,20 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
       if (userId == null) return;
 
       // إلغاء الطلب السابق إذا كان قيد التنفيذ
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
-      abortRef.current = new AbortController();
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setReloading(true);
-      loadBootstrap(userId, force, abortRef.current.signal)
+      loadBootstrap(userId, force, controller.signal)
         .then((b) => {
-          if (idRef.current === userId && !abortRef.current?.signal.aborted) {
-            setData(b);
-            setError(null);
-            if (!force) setIsSyncing(false);
-          }
+          if (idRef.current !== userId || controller.signal.aborted) return;
+          setData(b);
+          setError(null);
+          if (!force) setIsSyncing(false);
         })
         .catch((err) => {
-          if (err.name === 'AbortError') return; // تجاهل الإلغاء
+          if (controller.signal.aborted || err?.name === 'AbortError') return;
           if (idRef.current !== userId) return;
           setError(err instanceof Error ? err.message : 'تعذّر تحديث المحتوى');
           if (!force) setIsSyncing(false);
@@ -70,103 +71,91 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
     [userId]
   );
 
-  // دمج تحديثات المزامنة في الكاش
+  /** تغيّر محتوى على الخادم: أبطِل كاش الأوائل وجلّب bootstrap محدّثاً. */
   const handleContentChange = useCallback(
     (entity: string) => {
       if (userId == null) return;
 
-      // إلغاء bootstrap cache القديم وجلب جديد
+      // كاش الأوائل/لوحات الصدارة منفصل عن bootstrap ويجب إبطاله صراحةً،
+      // وإلا بقيت صفحة «الأوائل» تعرض نسخة قديمة حتى انتهاء الـ TTL.
+      invalidateTopStudentCaches();
+
+      // «الأوائل» لم تعد جزءاً من bootstrap — لا داعي لإعادة تنزيله بسببها.
+      if (entity === 'top_students') {
+        setLastSyncAt(Date.now());
+        return;
+      }
+
+      syncAbortRef.current?.abort();
+      const controller = new AbortController();
+      syncAbortRef.current = controller;
+
       setIsSyncing(true);
+      loadBootstrap(userId, true, controller.signal)
+      .then((b) => {
+        if (idRef.current !== userId || controller.signal.aborted) return;
+        setData(b);
+        setError(null);
+        setLastSyncAt(Date.now());
+        setIsSyncing(false);
 
-      // loadBootstrap مع force=true يجلب أحدث البيانات
-      loadBootstrap(userId, true)
-        .then((b) => {
-          if (idRef.current === userId) {
-            setData(b);
-            setError(null);
-            setLastSyncAt(Date.now());
-            setIsSyncing(false);
-
-            // إظهار Toast صغير (اختياري - كل 30 ثانية كحد أقصى)
-            const now = Date.now();
-            const lastToast = (window as any).__lastContentSyncToast || 0;
-            if (now - lastToast > 30_000) {
-              (window as any).__lastContentSyncToast = now;
-              toast('info', 'تم تحديث المحتوى');
-            }
-          }
-        })
-        .catch((err) => {
-          if (idRef.current === userId) {
-            setIsSyncing(false);
-          }
-        });
-    },
-    [userId, toast]
-  );
+        // إظهار Toast صغير (اختياري - كل 30 ثانية كحد أقصى)
+        const now = Date.now();
+        const lastToast = (window as any).__lastContentSyncToast || 0;
+        if (now - lastToast > 30_000) {
+          (window as any).__lastContentSyncToast = now;
+          toast('info', 'تم تحديث المحتوى');
+        }
+      })
+      .catch(() => {
+        if (idRef.current === userId && !controller.signal.aborted) setIsSyncing(false);
+      })
+      .finally(() => {
+        if (syncAbortRef.current === controller) syncAbortRef.current = null;
+      });
+  }, [userId, toast]);
 
   useEffect(() => {
     idRef.current = userId;
     if (userId == null) {
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         setData(null);
         setReloading(false);
         setError(null);
         setIsSyncing(false);
         setLastSyncAt(null);
       }, 0);
-      return;
+      return () => window.clearTimeout(timer);
     }
+
+    let timer: number | undefined;
     const sync = getBootstrapSync(userId);
-    if (sync) {
-      setTimeout(() => setData(sync), 0);
-    }
-    // لا نطلق طلب bootstrap عند كل mount: البيانات الحديثة (أقل من 30 دقيقة)
-    // تُعرض فوراً بلا شبكة. الجلب يحدث فقط عند انتهاء صلاحيتها، أو عند العودة
-    // للتبويب بعد انتهائها.
+    // نعرض نسخة هذا المستخدم فقط — ولو لم توجد نُفرغ بيانات المستخدم السابق
+    // فوراً بدل إظهارها حتى ينتهي الجلب (تسريب بين حسابين على نفس الجهاز).
+    timer = window.setTimeout(() => setData(sync), 0);
+    // لا نطلق طلب bootstrap عند كل mount: البيانات الحديثة تُعرض فوراً بلا شبكة.
+    // الجلب يحدث عند انتهاء صلاحيتها، أو عند تغيّر نسخة المحتوى (المزامنة الحيّة).
     const age = bootstrapAgeMs(userId);
     const fresh = sync !== null && age !== null && age < REFRESH_AFTER_MS;
     if (!fresh) {
-      setTimeout(() => run(false), 0);
+      const runTimer = window.setTimeout(() => run(false), 0);
+      return () => {
+        window.clearTimeout(runTimer);
+        if (timer) window.clearTimeout(timer);
+        abortRef.current?.abort();
+      };
     }
 
-    // تنظيف عند unmount
     return () => {
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
+      if (timer) window.clearTimeout(timer);
+      abortRef.current?.abort();
     };
   }, [userId, run]);
 
-  // الاشتراك في تغييرات المحتوى (Polling/Realtime)
+  // الاشتراك في مدير المزامنة المشترك (Polling واحد لكل التطبيق، لا لكل مكوّن).
   useEffect(() => {
     if (userId == null) return;
-
-    try {
-      // Dynamic import to avoid circular dependency
-      import('./contentSync').then(({ initiateContentSync }) => {
-        const { addListener, destroy } = initiateContentSync({
-          strategy: 'polling', // أو 'realtime' إذا كان VITE_SUPABASE_ANON_KEY متاحاً
-          onChange: handleContentChange,
-          pollingInterval: 20_000,
-        });
-
-        syncUnsubscribeRef.current = destroy;
-
-        return () => {
-          destroy();
-        };
-      });
-    } catch (e) {
-      // تجاهل أخطاء الاستيراد
-    }
-
-    return () => {
-      if (syncUnsubscribeRef.current) {
-        syncUnsubscribeRef.current();
-        syncUnsubscribeRef.current = null;
-      }
-    };
+    return subscribeContentSync(handleContentChange);
   }, [userId, handleContentChange]);
 
   // العودة للتبويب بعد فترة: حدّث فقط إذا انتهت صلاحية النسخة المحفوظة.
@@ -180,6 +169,14 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [userId, run]);
+
+  // تنظيف طلب المزامنة عند إلغاء التركيب/تغيّر المستخدم.
+  useEffect(() => {
+    return () => {
+      syncAbortRef.current?.abort();
+      syncAbortRef.current = null;
+    };
+  }, [userId]);
 
   const retry = useCallback(() => run(true), [run]);
 

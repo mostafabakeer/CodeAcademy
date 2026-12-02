@@ -480,7 +480,8 @@ export interface BootstrapData {
   lessons: Lesson[];
   exams: (Exam & { questionsCount: number })[];
   notes: Note[];
-  topStudents: TopStudent[];
+  /** لم يعد الخادم يرسلها ضمن bootstrap — صفحة الأوائل لها مسارها الخاص. */
+  topStudents?: TopStudent[];
   levels: Tier[];
   grades: Record<string, { name: string; nameEn: string }>;
 }

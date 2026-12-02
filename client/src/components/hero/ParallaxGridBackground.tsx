@@ -4,12 +4,14 @@ import { useReducedMotion } from 'motion/react';
 export default function ParallaxGridBackground() {
   const reducedMotion = useReducedMotion();
   const gridRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number>(0);
   const targetRef = useRef({ x: 0, y: 0 });
   const currentRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
     if (reducedMotion) return;
+
+    let raf = 0;
+    let running = false;
 
     const handleMouseMove = (e: MouseEvent) => {
       const rect = gridRef.current?.getBoundingClientRect();
@@ -20,12 +22,15 @@ export default function ParallaxGridBackground() {
 
       targetRef.current.x = (e.clientX - centerX) / (rect.width / 2);
       targetRef.current.y = (e.clientY - centerY) / (rect.height / 2);
+      schedule();
     };
 
     const tick = () => {
       const lerp = 0.06;
-      currentRef.current.x += (targetRef.current.x - currentRef.current.x) * lerp;
-      currentRef.current.y += (targetRef.current.y - currentRef.current.y) * lerp;
+      const dx = targetRef.current.x - currentRef.current.x;
+      const dy = targetRef.current.y - currentRef.current.y;
+      currentRef.current.x += dx * lerp;
+      currentRef.current.y += dy * lerp;
 
       const el = gridRef.current;
       if (el) {
@@ -34,15 +39,28 @@ export default function ParallaxGridBackground() {
         el.style.transform = `translate(${moveX}px, ${moveY}px)`;
       }
 
-      rafRef.current = requestAnimationFrame(tick);
+      // توقّف عند الاستقرار بدل إطارٍ كل 16ms طوال بقاء الصفحة مفتوحة.
+      if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+        currentRef.current.x = targetRef.current.x;
+        currentRef.current.y = targetRef.current.y;
+        running = false;
+        raf = 0;
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    const schedule = () => {
+      if (running) return;
+      running = true;
+      raf = requestAnimationFrame(tick);
     };
 
     window.addEventListener('mousemove', handleMouseMove);
-    rafRef.current = requestAnimationFrame(tick);
 
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
-      cancelAnimationFrame(rafRef.current);
+      if (raf) cancelAnimationFrame(raf);
     };
   }, [reducedMotion]);
 

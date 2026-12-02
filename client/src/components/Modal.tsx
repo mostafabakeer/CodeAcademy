@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLang } from '../i18n';
+import { lockScroll } from '../lib/scrollLock';
 
 export default function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   const { t } = useLang();
@@ -27,12 +28,12 @@ export default function Modal({ open, onClose, title, children }: { open: boolea
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    // قفل مركزي بعدّاد مرجعي: لا يتعارض مع شاشات/قوائم أخرى مفتوحة.
+    const releaseScrollLock = lockScroll();
     const t0 = setTimeout(() => panelRef.current?.focus(), 10);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       clearTimeout(t0);
       previouslyFocused?.focus?.();
     };

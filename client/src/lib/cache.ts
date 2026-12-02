@@ -62,3 +62,17 @@ export function setCached<T>(key: string, data: T): void {
 export function removeCached(key: string): void {
   removeLocal(CACHE_PREFIX + key);
 }
+
+/** يحذف كل المدخلات التي تبدأ ببادئة معيّنة (مثل `myExamRank:`). */
+export function removeCachedPrefix(prefix: string): void {
+  try {
+    // setLocal يضيف بادئة `codeacademy_` — بدونها لا يطابق أي مفتاح فعلي.
+    const full = 'codeacademy_' + CACHE_PREFIX + prefix;
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(full)) localStorage.removeItem(key);
+    }
+  } catch {
+    /* ignore */
+  }
+}
