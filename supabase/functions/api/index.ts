@@ -82,6 +82,9 @@ import { GRADES, isContentGrade, gradeAllowed, contentVisible } from '../_shared
   deleteCodeFile,
   getLevels,
   setLevels,
+  getTopSlider,
+  getActiveTopSlider,
+  setTopSlider,
   adminStats,
   gradeMcqAnswers,
   submitExam,
@@ -1836,6 +1839,17 @@ app.get('/top-students', async (c) => {
   return c.json({ students: out });
 });
 
+/** شرائح سلايدر صفحة الأوائل (عام) — كاش 60 ثانية. */
+app.get('/public/slider', async (c) => {
+  const clientIp = ipOf(c.req.raw);
+  if (!genericRateLimit(`public-slider:${clientIp}`, 60, 60_000)) {
+    return c.json({ error: 'طلبات كثيرة، انتظر دقيقة' }, 429);
+  }
+  const slides = await getActiveTopSlider();
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=30');
+  return c.json({ slides });
+});
+
 /** أوائل ٣ من "الامتحان الأخير" لكل مرحلة (فرعي) — عام مثل /top-students، بكاش 60 ثانية. */
 let latestExamTopCache: { at: number; data: unknown } | null = null;
 const LATEST_EXAM_TOP_TTL = 60_000;
@@ -2396,6 +2410,21 @@ app.put('/admin/config/levels', requireAuth, requireAdmin, async (c) => {
   return c.json({ config: { levels: clean } });
 });
 
+/* =================== سلايدر صفحة الأوائل (أدمن) =================== */
+
+app.get('/admin/slider', requireAuth, requireAdmin, async (c) => {
+  const slides = await getTopSlider();
+  return c.json({ slides });
+});
+
+app.put('/admin/slider', requireAuth, requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const slides = await setTopSlider(body?.slides);
+  clearBootstrapCache();
+  return c.json({ slides });
+});
+
+
 /* =================== طلبات تغيير كلمة السر (لوحة الأدمن) =================== */
 
 /** قائمة جميع طلبات تغيير كلمة السر مع بيانات الطالب. */
@@ -2801,13 +2830,7 @@ app.post('/admin/top-students', requireAuth, requireAdmin, async (c) => {
   if (!TOP_GRADES.includes(b.grade)) return c.json({ error: 'الصف الدراسي غير صحيح' }, 400);
   const rank = Math.max(1, Number(b.rank) || 1);
 
-  // التحقق من تكرار الترتيب في نفس الصف
-  const existing = await listTopStudents();
-  const duplicate = existing.some(s => s.grade === b.grade && s.rank === rank);
-  if (duplicate) {
-    return c.json({ error: 'هذا الترتيب مستخدم بالفعل في نفس الصف' }, 409);
-  }
-
+  // الرتبة قد تتكرر عمدًا داخل نفس الصف (تعادل) — تُعرض بشارة «مكرر».
   const student = await createTopStudent({
     name: bodyText(b.name),
     image: bodyText(b.image),
@@ -2824,20 +2847,7 @@ app.put('/admin/top-students/:id', requireAuth, requireAdmin, async (c) => {
   if (!student) return c.json({ error: 'الطالب غير موجود' }, 404);
   const b = await c.req.json().catch(() => ({}));
 
-  // التحقق من تكرار الترتيب في نفس الصف (باستثناء الطالب الحالي)
-  if (b.rank !== undefined || b.grade !== undefined) {
-    const newRank = b.rank !== undefined ? Math.max(1, Number(b.rank) || 1) : student.rank;
-    const newGrade = b.grade !== undefined ? b.grade : student.grade;
-
-    if (newGrade !== student.grade || newRank !== student.rank) {
-      const existing = await listTopStudents();
-      const duplicate = existing.some(s => s.id !== id && s.grade === newGrade && s.rank === newRank);
-      if (duplicate) {
-        return c.json({ error: 'هذا الترتيب مستخدم بالفعل في نفس الصف' }, 409);
-      }
-    }
-  }
-
+  // الرتبة قد تتكرر عمدًا داخل نفس الصف (تعادل) — تُعرض بشارة «مكرر».
   const updated = await updateTopStudent(id, {
     name: b.name !== undefined ? bodyText(b.name) : student.name,
     image: b.image !== undefined ? bodyText(b.image) : student.image,

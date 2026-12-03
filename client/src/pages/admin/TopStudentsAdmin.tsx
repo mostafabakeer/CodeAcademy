@@ -140,10 +140,6 @@ export default function TopStudentsAdmin() {
     }
   };
 
-  const checkDuplicateRank = (rank: number, grade: string, excludeId?: number): boolean => {
-    return students.some(s => s.rank === rank && s.grade === grade && s.id !== excludeId);
-  };
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
@@ -154,12 +150,7 @@ export default function TopStudentsAdmin() {
     if (!isGradeKey(form.grade)) return setError(t('admin.gradeInvalid'));
     if (form.image && !validateImageUrl(form.image)) return setError(t('admin.imageInvalid'));
 
-    // Check duplicate rank in same grade (local check first for immediate feedback)
-    const excludeId = editing?.id;
-    if (checkDuplicateRank(form.rank, form.grade, excludeId)) {
-      return setError(t('admin.rankDuplicate'));
-    }
-
+    // الرتبة قد تتكرر عمدًا داخل نفس الصف (تعادل) — تُعرض بشارة «مكرر».
     setSubmitting(true);
     try {
       await run(

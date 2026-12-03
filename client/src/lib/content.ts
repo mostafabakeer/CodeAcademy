@@ -528,6 +528,24 @@ export function sortTopStudents(list: TopStudent[]): TopStudent[] {
   });
 }
 
+/** يجمع الأوائل حسب الصف مع الحفاظ على ترتيب ثابت (bac1 → bac2 → cs). */
+export function groupTopStudentsByGrade(list: TopStudent[]): Record<string, TopStudent[]> {
+  const out: Record<string, TopStudent[]> = {};
+  for (const s of sortTopStudents(list)) {
+    (out[s.grade] ??= []).push(s);
+  }
+  return out;
+}
+
+/** يحدد معرّفات الطلاب الذين يتشاركون نفس الرتبة داخل صف واحد (تعادل ⇒ «مكرر»). */
+export function tiedRankIds(students: TopStudent[]): Set<number> {
+  const counts = new Map<number, number>();
+  for (const s of students) counts.set(s.rank, (counts.get(s.rank) ?? 0) + 1);
+  const tied = new Set<number>();
+  for (const s of students) if ((counts.get(s.rank) ?? 0) > 1) tied.add(s.id);
+  return tied;
+}
+
 export function loadTopStudents(filters: TopStudentsFilters = {}, force = false): Promise<TopStudent[]> {
   const { search, grade } = filters;
   // الفلتر 'all' لا يغيّر النتيجة عن عدم الفلتر — فليستفد من الكاش أيضاً.
@@ -685,6 +703,43 @@ export function loadMyExamRank(userId: number, force = false): Promise<MyExamRan
       const cached = getCachedStale<MyExamRank>(key);
       if (cached) return cached;
       return EMPTY_MY_RANK;
+    });
+}
+
+/* =================== سلايدر صفحة الأوائل =================== */
+
+export interface SliderSlide {
+  id: string;
+  image: string;
+  titleAr: string;
+  titleEn: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  link: string;
+  order: number;
+  active: boolean;
+}
+
+const SLIDER_KEY = 'topSlider';
+const SLIDER_TTL = 60_000;
+
+/** شرائح السلايدر النشطة (عام) — مع كاش قصير واحتياطي قديم عند فشل الشبكة. */
+export function loadSlider(force = false): Promise<SliderSlide[]> {
+  if (!force) {
+    const cached = getCached<SliderSlide[]>(SLIDER_KEY, SLIDER_TTL);
+    if (cached) return Promise.resolve(cached);
+  }
+  return api<{ slides?: SliderSlide[] }>('/api/public/slider')
+    .then((d) => {
+      const slides = Array.isArray(d?.slides)
+        ? d.slides.filter((s) => s && s.active !== false && s.image)
+        : [];
+      setCached(SLIDER_KEY, slides);
+      return slides;
+    })
+    .catch(() => {
+      const cached = getCachedStale<SliderSlide[]>(SLIDER_KEY);
+      return cached ?? [];
     });
 }
 

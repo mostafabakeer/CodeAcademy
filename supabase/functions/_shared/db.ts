@@ -2158,6 +2158,94 @@ export async function setLevels(tiers: LevelTier[]): Promise<{ tiers: LevelTier[
   return { tiers: clean };
 }
 
+/* =================== سلايدر صفحة الأوائل (app_config) =================== */
+
+const TOP_SLIDER_KEY = 'top_slider';
+const TOP_SLIDER_CACHE_TTL = 60_000;
+const TOP_SLIDER_MAX = 20;
+const TOP_SLIDER_MAX_TITLE = 120;
+const TOP_SLIDER_MAX_SUBTITLE = 200;
+
+export interface SliderSlide {
+  id: string;
+  image: string;
+  titleAr: string;
+  titleEn: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  link: string;
+  order: number;
+  active: boolean;
+}
+
+/** رابط آمن فقط: http(s) أو مسار داخلي نسبي. يمنع javascript:/data:. */
+function safeUrl(value: unknown): string {
+  const url = String(value ?? '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  return '';
+}
+
+function cleanText(value: unknown, max: number): string {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function normalizeSliderSlide(raw: any, index: number): SliderSlide | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const image = safeUrl(raw.image);
+  if (!image) return null;
+  const id = cleanText(raw.id, 64) || `slide-${index + 1}`;
+  return {
+    id,
+    image,
+    titleAr: cleanText(raw.titleAr, TOP_SLIDER_MAX_TITLE),
+    titleEn: cleanText(raw.titleEn, TOP_SLIDER_MAX_TITLE),
+    subtitleAr: cleanText(raw.subtitleAr, TOP_SLIDER_MAX_SUBTITLE),
+    subtitleEn: cleanText(raw.subtitleEn, TOP_SLIDER_MAX_SUBTITLE),
+    link: safeUrl(raw.link),
+    order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : index,
+    active: raw.active !== false,
+  };
+}
+
+let topSliderCache: { at: number; slides: SliderSlide[] } | null = null;
+
+/** يقرأ كل شرائح السلايدر (نشطة ومعطّلة) — للأدمن. */
+export async function getTopSlider(): Promise<SliderSlide[]> {
+  if (topSliderCache && Date.now() - topSliderCache.at < TOP_SLIDER_CACHE_TTL) {
+    return topSliderCache.slides;
+  }
+  const { data } = await sb.from('app_config').select('value').eq('key', TOP_SLIDER_KEY).maybeSingle();
+  const raw = (data?.value as any)?.slides;
+  const slides = Array.isArray(raw)
+    ? raw
+        .map((s: any, i: number) => normalizeSliderSlide(s, i))
+        .filter((s: SliderSlide | null): s is SliderSlide => Boolean(s))
+        .sort((a, b) => a.order - b.order)
+    : [];
+  topSliderCache = { at: Date.now(), slides };
+  return slides;
+}
+
+/** يقرأ الشرائح النشطة فقط — للواجهة العامة. */
+export async function getActiveTopSlider(): Promise<SliderSlide[]> {
+  return (await getTopSlider()).filter((s) => s.active);
+}
+
+/** يحفظ شرائح السلايدر بعد تنظيفها وتقييدها. */
+export async function setTopSlider(input: unknown): Promise<SliderSlide[]> {
+  const raw = Array.isArray(input) ? input : [];
+  const slides = raw
+    .slice(0, TOP_SLIDER_MAX)
+    .map((s: any, i: number) => normalizeSliderSlide(s, i))
+    .filter((s: SliderSlide | null): s is SliderSlide => Boolean(s))
+    .map((s, i) => ({ ...s, order: i }));
+  await sb.from('app_config').upsert({ key: TOP_SLIDER_KEY, value: { slides } }, { onConflict: 'key' });
+  topSliderCache = null;
+  return slides;
+}
+
 /* =================== إحصائيات الطالب =================== */
 /**
  * المرجع الوحيد لحساب الإحصائيات.

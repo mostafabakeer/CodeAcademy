@@ -39,6 +39,7 @@ export default function AdminLayout() {
         { to: '/admin/exams', label: t('admin.exams'), icon: '📝' },
         { to: '/admin/essay-reviews', label: t('admin.essayReview'), icon: '✍️' },
         { to: '/admin/notes', label: t('admin.notes'), icon: '📖' },
+        { to: '/admin/slider', label: t('admin.sliderMenu'), icon: '🖼️' },
       ],
     },
     {

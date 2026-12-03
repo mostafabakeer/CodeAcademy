@@ -8,16 +8,18 @@ import {
   loadTopStudents,
   loadLatestExamTop,
   loadMyExamRank,
-  sortTopStudents,
+  groupTopStudentsByGrade,
+  tiedRankIds,
   type TopStudent,
   type LatestExamTop,
   type MyExamRank,
 } from '../lib/content';
 import { subscribeContentSync } from '../lib/contentSync';
 import { StaleNotice, LoadError } from '../components/PageStatus';
-import { GRADE_ACCENT, GRADE_KEYS, gradeLabelKey } from '../lib/grades';
+import { GRADE_ACCENT, GRADE_KEYS, GRADE_LABEL_KEY, gradeLabelKey } from '../lib/grades';
 import DoctorCode from '../components/DoctorCode';
 import Sparkles from '../components/Sparkles';
+import TopStudentsSlider from '../components/TopStudentsSlider';
 import { MEDALS, TopStudentCard, LatestExamCard } from '../components/TopStudentsShared';
 
 const EMPTY_RANK: MyExamRank = {
@@ -106,7 +108,11 @@ export default function TopStudentsPrivate() {
     };
   }, [userId, refreshTick]);
 
-  const allSiteTop = useMemo(() => sortTopStudents(siteTop), [siteTop]);
+  const grouped = useMemo(() => groupTopStudentsByGrade(siteTop), [siteTop]);
+  const visibleGrades = useMemo(
+    () => GRADE_KEYS.filter((g) => (grouped[g]?.length ?? 0) > 0),
+    [grouped],
+  );
   const watchHours = stats ? Math.round(stats.watchRatio * (stats.totalLessons * 10)) / 10 : 0;
 
   const examName = myRank && (lang === 'ar' || !myRank.examTitleEn) ? myRank.examTitle : myRank?.examTitleEn || myRank?.examTitle;
@@ -124,6 +130,9 @@ export default function TopStudentsPrivate() {
 
   return (
     <div className="space-y-8">
+      {/* سلايدر الصور — يُدار من لوحة الأدمن، ويختفي تماماً لو لا توجد صور نشطة */}
+      <TopStudentsSlider />
+
       {error && boot && <StaleNotice message={error} onRetry={retry} />}
 
       {/* ١) ترتيبي الحقيقي في آخر امتحان — بدل الشهادة */}
@@ -289,21 +298,36 @@ export default function TopStudentsPrivate() {
           </div>
         ) : topError ? (
           <LoadError message={topError} onRetry={retry} />
-        ) : allSiteTop.length === 0 ? (
+        ) : visibleGrades.length === 0 ? (
           <p className="card-fire rounded-2xl px-4 py-6 text-center text-sm text-gray-400">{t('top.empty')}</p>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {allSiteTop.slice(0, 6).map((s, i) => (
-              <TopStudentCard key={s.id} s={s} i={i} to={`/top-students/${s.id}`} />
-            ))}
-          </div>
-        )}
-
-        {allSiteTop.length > 6 && (
-          <div className="text-center">
-            <Link to="/top-students" className="btn-fire inline-flex items-center gap-2 rounded-xl px-6 py-3 text-base font-bold text-white">
-              {t('top.viewAll')}
-            </Link>
+          <div className="space-y-8">
+            {visibleGrades.map((g) => {
+              const list = grouped[g] ?? [];
+              const tied = tiedRankIds(list);
+              return (
+                <div key={g} className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg font-black text-fire-gradient">{t(GRADE_LABEL_KEY[g])}</span>
+                    <span className="rounded-full border border-fire-500/25 bg-fire-500/10 px-2 py-0.5 text-[11px] font-bold text-fire-300">
+                      {list.length}
+                    </span>
+                    <div className="h-px flex-1 bg-gradient-to-l from-transparent via-fire-500/25 to-transparent" />
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {list.map((s, i) => (
+                      <TopStudentCard
+                        key={s.id}
+                        s={s}
+                        i={i}
+                        to={`/top-students/${s.id}`}
+                        tied={tied.has(s.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </motion.section>

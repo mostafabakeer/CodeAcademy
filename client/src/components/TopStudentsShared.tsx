@@ -15,7 +15,7 @@ export function DefaultAvatar() {
 }
 
 /** بطاقة طالب من «أوائل الموقع على مر الزمان». */
-export function TopStudentCard({ s, i, to }: { s: TopStudent; i: number; to?: string }) {
+export function TopStudentCard({ s, i, to, tied = false }: { s: TopStudent; i: number; to?: string; tied?: boolean }) {
   const { t, lang } = useLang();
 
   const inner = (
@@ -29,8 +29,15 @@ export function TopStudentCard({ s, i, to }: { s: TopStudent; i: number; to?: st
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate font-extrabold text-gray-100">{s.name}</div>
-        <div className="text-xs text-gray-400">
-          {s.gradeName || s.grade} — #{s.rank}
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+          <span>
+            {s.gradeName || s.grade} — #{s.rank}
+          </span>
+          {tied && (
+            <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+              {t('top.tied')}
+            </span>
+          )}
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1.5">

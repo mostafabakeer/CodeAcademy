@@ -3,11 +3,21 @@ import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useLang } from '../i18n';
 import { useUser } from '../store/authStore';
-import { loadTopStudents, loadLatestExamTop, loadExamLeaderboards, sortTopStudents, type TopStudent, type LatestExamTop, type ExamLeaderboard } from '../lib/content';
+import {
+  loadTopStudents,
+  loadLatestExamTop,
+  loadExamLeaderboards,
+  groupTopStudentsByGrade,
+  tiedRankIds,
+  type TopStudent,
+  type LatestExamTop,
+  type ExamLeaderboard,
+} from '../lib/content';
 import { subscribeContentSync } from '../lib/contentSync';
 import Sparkles from '../components/Sparkles';
 import DoctorCode from '../components/DoctorCode';
 import Seo from '../components/Seo';
+import TopStudentsSlider from '../components/TopStudentsSlider';
 import { TopStudentCard, LatestExamCard, ExamLeaderboardCard } from '../components/TopStudentsShared';
 import { GRADE_ACCENT, GRADE_KEYS, GRADE_LABEL_KEY } from '../lib/grades';
 
@@ -18,8 +28,10 @@ export default function TopStudentsPublic() {
   const [students, setStudents] = useState<TopStudent[]>([]);
   const [latestTop, setLatestTop] = useState<Record<string, LatestExamTop>>({});
   const [boards, setBoards] = useState<ExamLeaderboard[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingTop, setLoadingTop] = useState(true);
+  const [loadingBoards, setLoadingBoards] = useState(true);
   const [error, setError] = useState('');
+  const [boardsError, setBoardsError] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState('all');
@@ -43,32 +55,52 @@ export default function TopStudentsPublic() {
     });
   }, [user]);
 
+  // قائمة الأوائل — تتأثر بالبحث والفلتر فقط.
   useEffect(() => {
     let alive = true;
-    setLoading(true);
+    setLoadingTop(true);
     setError('');
-    const force = refreshTick > 0;
-    Promise.allSettled([
-      loadTopStudents({ search: debouncedSearch, grade: gradeFilter }, force),
-      loadLatestExamTop(force),
-      loadExamLeaderboards(force)
-    ])
-      .then(([s, l, b]) => {
-        if (!alive) return;
-        if (s.status === 'fulfilled') setStudents(s.value);
-        if (l.status === 'fulfilled') setLatestTop(l.value);
-        if (b.status === 'fulfilled') setBoards(b.value);
-        setError(s.status === 'rejected' ? (s.reason as Error).message : '');
+    loadTopStudents({ search: debouncedSearch, grade: gradeFilter }, refreshTick > 0)
+      .then((list) => {
+        if (alive) setStudents(list);
+      })
+      .catch((e: Error) => {
+        if (alive) setError(e.message);
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (alive) setLoadingTop(false);
       });
     return () => {
       alive = false;
     };
   }, [debouncedSearch, gradeFilter, refreshTick]);
 
-  const all = useMemo(() => sortTopStudents(students), [students]);
+  // أقسام الامتحانات — لا تتأثر بالبحث فلا ترتعش أثناء الكتابة.
+  useEffect(() => {
+    let alive = true;
+    setLoadingBoards(true);
+    setBoardsError('');
+    const force = refreshTick > 0;
+    Promise.allSettled([loadLatestExamTop(force), loadExamLeaderboards(force)])
+      .then(([l, b]) => {
+        if (!alive) return;
+        if (l.status === 'fulfilled') setLatestTop(l.value);
+        if (b.status === 'fulfilled') setBoards(b.value);
+        setBoardsError(b.status === 'rejected' ? (b.reason as Error).message : '');
+      })
+      .finally(() => {
+        if (alive) setLoadingBoards(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshTick]);
+
+  const grouped = useMemo(() => groupTopStudentsByGrade(students), [students]);
+  const visibleGrades = useMemo(
+    () => GRADE_KEYS.filter((g) => (grouped[g]?.length ?? 0) > 0),
+    [grouped],
+  );
 
   const handleLogin = () => navigate('/login');
   const handleRegister = () => navigate('/register');
@@ -76,6 +108,10 @@ export default function TopStudentsPublic() {
   return (
     <div className="space-y-8">
       <Seo title={t('top.title')} description={t('top.subtitle')} path="/top-students" />
+
+      {/* سلايدر الصور — يُدار من لوحة الأدمن، ويختفي تماماً لو لا توجد صور نشطة */}
+      <TopStudentsSlider />
+
       {/* Hero Section */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
@@ -135,7 +171,7 @@ export default function TopStudentsPublic() {
         </div>
       </motion.section>
 
-      {/* أوائل الموقع على مر الزمان — مباشرة تحت الـ hero */}
+      {/* أوائل الموقع على مر الزمان — مجمّع حسب الصف */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -149,7 +185,35 @@ export default function TopStudentsPublic() {
           </Link>
         </div>
 
-        {loading ? (
+        {/* فلتر البحث فوق القائمة التي يفلترها */}
+        <div className="card-fire rounded-2xl p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative min-w-0 flex-1">
+              <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-gray-500">🔍</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('admin.searchStudents')}
+                className="input-fire w-full rounded-xl py-2.5 pe-10 ps-10 text-sm"
+              />
+            </div>
+            <select
+              value={gradeFilter}
+              onChange={(e) => setGradeFilter(e.target.value)}
+              className="input-fire w-full rounded-xl px-3.5 py-2.5 text-sm sm:w-auto"
+            >
+              <option value="all">{t('admin.gradeAll')}</option>
+              {GRADE_KEYS.map((g) => (
+                <option key={g} value={g}>
+                  {t(GRADE_LABEL_KEY[g])}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {loadingTop ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-24 animate-pulse rounded-2xl bg-ink-800/60" />
@@ -157,60 +221,41 @@ export default function TopStudentsPublic() {
           </div>
         ) : error ? (
           <div className="rounded-2xl border border-fire-500/30 bg-fire-950/30 px-4 py-6 text-center text-sm text-fire-300">
-            ⚠️ {t('top.empty')}
+            ⚠️ {t('top.loadError')}
           </div>
-        ) : all.length === 0 ? (
+        ) : visibleGrades.length === 0 ? (
           <p className="card-fire rounded-2xl px-4 py-6 text-center text-sm text-gray-400">{t('top.empty')}</p>
         ) : (
-          <>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {all.slice(0, 6).map((s, i) => (
-                <TopStudentCard key={s.id} s={s} i={i} to={`/top-students/${s.id}`} />
-              ))}
-            </div>
-
-            {all.length > 6 && (
-              <div className="text-center">
-                <Link to="/login" className="btn-fire inline-flex items-center gap-2 rounded-xl px-6 py-3 text-base font-bold text-white">
-                  {t('top.viewAll')}
-                </Link>
-              </div>
-            )}
-          </>
+          <div className="space-y-8">
+            {visibleGrades.map((g) => {
+              const list = grouped[g] ?? [];
+              const tied = tiedRankIds(list);
+              return (
+                <div key={g} className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg font-black text-fire-gradient">{t(GRADE_LABEL_KEY[g])}</span>
+                    <span className="rounded-full border border-fire-500/25 bg-fire-500/10 px-2 py-0.5 text-[11px] font-bold text-fire-300">
+                      {list.length}
+                    </span>
+                    <div className="h-px flex-1 bg-gradient-to-l from-transparent via-fire-500/25 to-transparent" />
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {list.map((s, i) => (
+                      <TopStudentCard
+                        key={s.id}
+                        s={s}
+                        i={i}
+                        to={`/top-students/${s.id}`}
+                        tied={tied.has(s.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </motion.section>
-
-      {/* فلاتر البحث والتصفية */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="card-fire rounded-2xl p-4"
-      >
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-          <div className="relative min-w-0 flex-1">
-            <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-gray-500">🔍</span>
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('admin.searchStudents') || 'البحث بالاسم...'}
-              className="input-fire w-full rounded-xl py-2.5 pe-10 ps-10 text-sm"
-            />
-          </div>
-          <select
-            value={gradeFilter}
-            onChange={(e) => setGradeFilter(e.target.value)}
-            className="input-fire rounded-xl px-3.5 py-2.5 text-sm w-full sm:w-auto"
-          >
-            <option value="all">{t('admin.gradeAll') || 'كل الصفوف'}</option>
-            {GRADE_KEYS.map((g) => (
-              <option key={g} value={g}>
-                {t(GRADE_LABEL_KEY[g])}
-              </option>
-            ))}
-          </select>
-        </div>
-      </motion.div>
 
       {/* أوائل آخر امتحان لكل مرحلة */}
       <motion.section
@@ -234,8 +279,8 @@ export default function TopStudentsPublic() {
             <LatestExamCard
               key={g}
               entry={latestTop?.[g]}
-              loading={loading}
-              error={error}
+              loading={loadingBoards}
+              error={boardsError}
               accent={GRADE_ACCENT[g]}
               grade={g}
             />
@@ -260,7 +305,7 @@ export default function TopStudentsPublic() {
           </span>
         </div>
 
-        {loading ? (
+        {loadingBoards ? (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-44 animate-pulse rounded-2xl bg-ink-800/60" />

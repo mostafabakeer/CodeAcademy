@@ -44,6 +44,7 @@ const AdminStudents = lazy(() => import('./pages/admin/StudentsAdmin'));
 const AdminTopStudents = lazy(() => import('./pages/admin/TopStudentsAdmin'));
 const AdminLeaderboard = lazy(() => import('./pages/admin/LeaderboardAdmin'));
 const AdminSettings = lazy(() => import('./pages/admin/SettingsAdmin'));
+const AdminSlider = lazy(() => import('./pages/admin/SliderAdmin'));
 
 function PageLoader() {
   return (
@@ -153,6 +154,7 @@ function AnimatedRoutes() {
             <Route path="notes" element={<AdminNotes />} />
             <Route path="students" element={<AdminStudents />} />
             <Route path="top-students" element={<AdminTopStudents />} />
+            <Route path="slider" element={<AdminSlider />} />
             <Route path="leaderboard" element={<AdminLeaderboard />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
