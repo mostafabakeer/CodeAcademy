@@ -2419,7 +2419,11 @@ app.get('/admin/slider', requireAuth, requireAdmin, async (c) => {
 
 app.put('/admin/slider', requireAuth, requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const slides = await setTopSlider(body?.slides);
+  // حماية من أي طلب مشوّه يمسح السلايدر: لازم تكون مصفوفة صريحة.
+  if (!Array.isArray(body?.slides)) {
+    return c.json({ error: 'قائمة الشرائح غير صحيحة' }, 400);
+  }
+  const slides = await setTopSlider(body.slides);
   clearBootstrapCache();
   return c.json({ slides });
 });

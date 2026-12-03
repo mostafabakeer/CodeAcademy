@@ -147,10 +147,21 @@ export default function SliderAdmin() {
   };
 
   const save = async () => {
+    // حماية: لا تحفظ قبل اكتمال التحميل (كان حفظاً بقائمة فارغة يمسح السلايدر).
+    if (loading || saving) return;
     setError('');
     setSaved(false);
     const invalid = slides.find((s) => !s.image.trim());
     if (invalid) return setError(t('admin.sliderImageRequired'));
+    if (slides.length === 0) {
+      const ok = await confirmDialog({
+        title: t('confirm.deleteTitle'),
+        message: t('admin.sliderClearConfirm'),
+        danger: true,
+        confirmText: t('common.delete'),
+      });
+      if (!ok) return;
+    }
     setSaving(true);
     try {
       await run(
@@ -192,6 +203,7 @@ export default function SliderAdmin() {
               actionKey="slider:save"
               busy={saving}
               onClick={save}
+              disabled={loading || saving}
               className="btn-fire rounded-xl px-5 py-2.5 text-sm font-bold text-white"
             >
               {t('common.save')}
@@ -371,6 +383,7 @@ export default function SliderAdmin() {
               actionKey="slider:save"
               busy={saving}
               onClick={save}
+              disabled={loading || saving}
               className="btn-fire rounded-xl px-6 py-2.5 text-sm font-bold text-white"
             >
               {t('common.save')}

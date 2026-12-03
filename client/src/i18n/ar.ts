@@ -584,6 +584,7 @@ export const ar = {
     sliderMoveDown: 'تحريك لأسفل',
     sliderDeleteConfirm: 'حذف هذه الصورة من السلايدر؟',
     sliderImageRequired: 'كل شريحة يجب أن تحتوي على صورة',
+    sliderClearConfirm: 'قائمة السلايدر فارغة — سيتم حذف كل الصور. متابعة؟',
     sliderSaved: 'تم حفظ السلايدر بنجاح',
     sliderMax: 'الحد الأقصى {n} صورة',
     imageCompressed: 'تم ضغط الصورة: {before} ← {after}',

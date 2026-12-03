@@ -586,6 +586,7 @@ export const en: TranslationKeys = {
     sliderMoveDown: 'Move down',
     sliderDeleteConfirm: 'Delete this slider image?',
     sliderImageRequired: 'Every slide must have an image',
+    sliderClearConfirm: 'The slider list is empty — all images will be removed. Continue?',
     sliderSaved: 'Slider saved successfully',
     sliderMax: 'Maximum {n} images',
     imageCompressed: 'Image compressed: {before} → {after}',
