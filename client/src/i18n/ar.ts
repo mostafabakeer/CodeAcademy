@@ -679,6 +679,7 @@ export const ar = {
     allTimeTitle: 'أوائل الموقع على مر الزمان',
     viewFullRanking: 'عرض الترتيب الكامل',
     viewAll: 'عرض جميع الأوائل',
+    filterGrade: 'الصف',
     ctaTitle: 'هل تريد أن تكون من الأوائل؟',
     ctaSubtitle: 'سجل الآن، ابدأ التعلم، وتنافس مع أفضل الطلاب. رحلتك نحو القمة تبدأ من هنا!',
     // Private page keys

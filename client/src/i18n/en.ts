@@ -681,6 +681,7 @@ export const en: TranslationKeys = {
     allTimeTitle: 'All-Time Top Students',
     viewFullRanking: 'View Full Ranking',
     viewAll: 'View All Top Students',
+    filterGrade: 'Grade',
     ctaTitle: 'Want to be among the top?',
     ctaSubtitle: 'Sign up now, start learning, and compete with the best students. Your journey to the top starts here!',
     // Private page keys

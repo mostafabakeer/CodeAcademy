@@ -32,17 +32,9 @@ export default function TopStudentsPublic() {
   const [loadingBoards, setLoadingBoards] = useState(true);
   const [error, setError] = useState('');
   const [boardsError, setBoardsError] = useState('');
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState('all');
   /** يزداد عند وصول حدث تغيير محتوى ⇒ إعادة جلب متجاوزةً الكاش. */
   const [refreshTick, setRefreshTick] = useState(0);
-
-  // Debounce search
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search), 300);
-    return () => clearTimeout(timer);
-  }, [search]);
 
   // أي إضافة/تعديل/حذف في «الأوائل» أو الامتحانات تُحدّث الصفحة فوراً.
   // للمستخدم المسجّل فقط: الزائر العام لا يملك جلسة، فلا نطلق استطلاعاً يرفض بـ401.
@@ -60,7 +52,7 @@ export default function TopStudentsPublic() {
     let alive = true;
     setLoadingTop(true);
     setError('');
-    loadTopStudents({ search: debouncedSearch, grade: gradeFilter }, refreshTick > 0)
+    loadTopStudents({ grade: gradeFilter }, refreshTick > 0)
       .then((list) => {
         if (alive) setStudents(list);
       })
@@ -73,9 +65,9 @@ export default function TopStudentsPublic() {
     return () => {
       alive = false;
     };
-  }, [debouncedSearch, gradeFilter, refreshTick]);
+  }, [gradeFilter, refreshTick]);
 
-  // أقسام الامتحانات — لا تتأثر بالبحث فلا ترتعش أثناء الكتابة.
+  // أقسام الامتحانات — لا تتأثر بالفلتر فلا ترتعش أثناء تغييره.
   useEffect(() => {
     let alive = true;
     setLoadingBoards(true);
@@ -177,32 +169,21 @@ export default function TopStudentsPublic() {
           </Link>
         </div>
 
-        {/* فلتر البحث فوق القائمة التي يفلترها */}
-        <div className="card-fire rounded-2xl p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative min-w-0 flex-1">
-              <span className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-gray-500">🔍</span>
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('admin.searchStudents')}
-                className="input-fire w-full rounded-xl py-2.5 pe-10 ps-10 text-sm"
-              />
-            </div>
-            <select
-              value={gradeFilter}
-              onChange={(e) => setGradeFilter(e.target.value)}
-              className="input-fire w-full rounded-xl px-3.5 py-2.5 text-sm sm:w-auto"
-            >
-              <option value="all">{t('admin.gradeAll')}</option>
-              {GRADE_KEYS.map((g) => (
-                <option key={g} value={g}>
-                  {t(GRADE_LABEL_KEY[g])}
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* فلتر الصف فقط */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-bold text-gray-400">{t('top.filterGrade')}:</span>
+          <select
+            value={gradeFilter}
+            onChange={(e) => setGradeFilter(e.target.value)}
+            className="input-fire rounded-xl px-3.5 py-2 text-sm"
+          >
+            <option value="all">{t('admin.gradeAll')}</option>
+            {GRADE_KEYS.map((g) => (
+              <option key={g} value={g}>
+                {t(GRADE_LABEL_KEY[g])}
+              </option>
+            ))}
+          </select>
         </div>
 
         {loadingTop ? (
