@@ -803,6 +803,7 @@ export default function CodeLab() {
             {creating && (
               <div className="mb-3 space-y-2">
                 <input
+                  // eslint-disable-next-line jsx-a11y/no-autofocus -- حقل إنشاء الملف يظهر بعد نقر المستخدم
                   autoFocus
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
@@ -825,7 +826,15 @@ export default function CodeLab() {
                 {files.map((f) => (
                   <div
                     key={f.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => selectFile(f.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        selectFile(f.id);
+                      }
+                    }}
                     className={`group flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 transition-colors ${
                       current?.id === f.id ? 'bg-fire-500/15 text-fire-300' : 'bg-ink-900 hover:bg-ink-800 text-gray-300'
                     }`}

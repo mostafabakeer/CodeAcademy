@@ -304,6 +304,9 @@ export default function TopStudentsPublic() {
         transition={{ delay: 0.3, duration: 0.5 }}
         className="relative overflow-hidden rounded-3xl border border-fire-500/25 bg-gradient-to-br from-ink-800 via-ink-850 to-ink-900 p-6 sm:p-8 text-center"
       >
+        {/* صور السلايدر كخلفية لقسم «انضم للأوائل» */}
+        <TopStudentsSlider variant="background" fallbackSrc="/login-hero.webp" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-ink-950/85 via-ink-950/55 to-ink-950/90" />
         <div className="pointer-events-none absolute -top-24 -end-24 h-72 w-72 rounded-full bg-fire-600/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -start-10 h-72 w-72 rounded-full bg-ember-500/20 blur-3xl" />
         <Sparkles />

@@ -176,7 +176,7 @@ export default function VideoPlayer({
 
   const toggleMute = useCallback(() => { const next = !isMuted; setIsMuted(next); const v = videoRef.current; if (v) v.muted = next; }, [isMuted]);
 
-  const togglePiP = useCallback(async () => { const v = videoRef.current; if (!v) return; try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await v.requestPictureInPicture(); } catch {} }, []);
+  const togglePiP = useCallback(async () => { const v = videoRef.current; if (!v) return; try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await v.requestPictureInPicture(); } catch { /* المتصفح لا يدعم PiP أو رفض الطلب */ } }, []);
 
   const toggleFullscreen = useCallback(() => { const el = containerRef.current; if (!el) return; if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen(); }, []);
 
@@ -361,11 +361,20 @@ export default function VideoPlayer({
   );
 
   return (
-    <div ref={containerRef} tabIndex={0} className="relative aspect-video rounded-2xl overflow-hidden bg-ink-900 select-none outline-none" onMouseMove={handleMouseMove} onMouseLeave={() => isPlaying && setShowControls(false)}>
+    <div ref={containerRef} className="relative aspect-video rounded-2xl overflow-hidden bg-ink-900 select-none outline-none" onMouseMove={handleMouseMove} onMouseLeave={() => isPlaying && setShowControls(false)}>
       {!hasPlayed && (
         <div
+          role="button"
+          tabIndex={hasStarted ? -1 : 0}
+          aria-label={t('video.play')}
           className={`absolute inset-0 z-20 flex items-center justify-center ${hasStarted ? 'pointer-events-none' : 'cursor-pointer'}`}
           onClick={hasStarted ? undefined : togglePlay}
+          onKeyDown={(e) => {
+            if (!hasStarted && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              togglePlay();
+            }
+          }}
         >
           {poster ? <img src={poster} alt="Video" className="w-full h-full object-cover opacity-90" /> : <div className="w-full h-full bg-gradient-to-br from-ink-800 to-ink-900 opacity-90" />}
           <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
@@ -377,6 +386,8 @@ export default function VideoPlayer({
           </div>
         </div>
       )}
+      {/* لا توجد ترجمة مرفقة بالفيديوهات؛ نتجاهل قاعدة الكابشن عن قصد. */}
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
       <video ref={videoRef} playsInline preload="metadata" className="absolute inset-0 w-full h-full object-contain" />
       {/* يظهر من فتح الصفحة، ويبقى حتى أول فريم حقيقي (`playing`). */}
       {isLoading && (

@@ -113,7 +113,7 @@ export default function TopStudentsPrivate() {
     () => GRADE_KEYS.filter((g) => (grouped[g]?.length ?? 0) > 0),
     [grouped],
   );
-  const watchHours = stats ? Math.round(stats.watchRatio * (stats.totalLessons * 10)) / 10 : 0;
+  const watchHours = stats ? Math.round((stats.watchedSeconds / 3600) * 10) / 10 : 0;
 
   const examName = myRank && (lang === 'ar' || !myRank.examTitleEn) ? myRank.examTitle : myRank?.examTitleEn || myRank?.examTitle;
   const gradeLabel = t(gradeLabelKey(grade));

@@ -56,8 +56,6 @@ describe('API Client', () => {
   });
 
   it('should retry on 401 for non-auth paths', async () => {
-    let callCount = 0;
-
     (fetch as any)
       .mockResolvedValueOnce({
         ok: false,

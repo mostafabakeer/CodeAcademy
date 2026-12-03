@@ -271,12 +271,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
   logoutAll: async () => {
     // يرفع token_version على الخادم ⇒ كل التوكنات القديمة (حتى المسروقة) تبطل.
-    try {
-      await api('/api/auth/logout-all', { method: 'POST' });
-    } catch (e) {
-      // نرمي الخطأ للمستخدم: هذا الإجراء أمني ولا يصح أن يبدو ناجحاً وهو لم ينفّذ.
-      throw e;
-    }
+    // نترك الخطأ يصعد للمستخدم: هذا إجراء أمني ولا يصح أن يبدو ناجحاً وهو لم ينفّذ.
+    await api('/api/auth/logout-all', { method: 'POST' });
     clearStoredToken();
     clearAuthFail();
     clearExamReviews();

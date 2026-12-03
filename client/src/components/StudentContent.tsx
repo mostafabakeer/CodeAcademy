@@ -66,23 +66,20 @@ export const StudentContent: FC<StudentContentProps> = ({
       )}
 
       {success && (
-        <div
-          className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300"
+        <button
+          type="button"
+          className="w-full rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-start text-sm text-emerald-300"
           onClick={onClearSuccess}
         >
           {success}
-        </div>
+        </button>
       )}
 
-      {loading && allUsersLength === 0 ? (
+      {loading && allUsersLength === 0 && (
         <div className="flex items-center justify-center gap-3 py-16 text-gray-400">
           <Spinner className="h-8 w-8 border-[3px] text-fire-400" />
           <span>{t('common.loading')}</span>
         </div>
-      ) : false && (
-        <p className="rounded-2xl border border-ink-600 bg-ink-900 p-8 text-center text-gray-400">
-          لا يوجد طلاب
-        </p>
       )}
     </>
   );

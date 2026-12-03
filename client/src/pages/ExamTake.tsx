@@ -533,13 +533,13 @@ export default function ExamTake() {
     if (!id || !attemptInProgress) return;
     const handle = window.setTimeout(() => {
       try {
-        localStorage.setItem(draftKey(id), JSON.stringify({ answers, essayAnswers }));
+        localStorage.setItem(draftKey(id, ownerId), JSON.stringify({ answers, essayAnswers }));
       } catch {
         /* تجاهل أخطاء التخزين */
       }
     }, 400);
     return () => window.clearTimeout(handle);
-  }, [id, answers, essayAnswers, attemptInProgress]);
+  }, [id, ownerId, answers, essayAnswers, attemptInProgress]);
 
   const submit = async () => {
     if (!id || submitting) return;

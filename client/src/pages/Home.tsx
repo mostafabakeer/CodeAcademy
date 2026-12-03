@@ -114,10 +114,10 @@ export default function Home() {
             <div className="term-body">
               <div className="term-line"><span className="term-var">class</span> <span className="term-fn">DoctorCode</span> <span className="term-var">extends</span> <span className="term-fn">Brain</span> {'{'}</div>
               <div className="term-line">  <span className="term-key">constructor</span>() {'{'}</div>
-              <div className="term-line">    <span className="term-dim">// شغّلت دماغك 🔥</span></div>
-              <div className="term-line">    <span className="term-var">this</span>.power <span className="term-key">=</span> <span className="term-str">'∞'</span>;</div>
+              <div className="term-line">    <span className="term-dim">{'// شغّلت دماغك 🔥'}</span></div>
+              <div className="term-line">    <span className="term-var">this</span>.power <span className="term-key">=</span> <span className="term-str">{'\'∞\''}</span>;</div>
               <div className="term-line">  {'}'}</div>
-              <div className="term-line"><span className="term-str">'عايز تبرمج؟ خلّينا نبدأ ✨'</span><span className="term-caret" /></div>
+              <div className="term-line"><span className="term-str">{'\'عايز تبرمج؟ خلّينا نبدأ ✨\''}</span><span className="term-caret" /></div>
             </div>
           </div>
 

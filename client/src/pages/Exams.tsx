@@ -9,6 +9,9 @@ import { StaleNotice, LoadError } from '../components/PageStatus';
 import DoctorCode from '../components/DoctorCode';
 import { CardSkeleton } from '../components/Skeleton';
 
+/** وقت فتح الصفحة — ثابت خارج الرسم حتى لا نستدعي Date.now() أثناء render. */
+const PAGE_LOADED_AT = Date.now();
+
 export default function Exams() {
   const { t, lang } = useLang();
   const user = useUser();
@@ -72,7 +75,7 @@ export default function Exams() {
             const passed = e.taken && e.bestScore !== null && e.bestScore >= e.passingScore;
             const canRetake = !!e.allowRetake;
             // التحقق من كون الامتحان "جديد" (خلال 7 أيام)
-            const isNew = e.createdAt && (Date.now() - e.createdAt < 7 * 24 * 60 * 60 * 1000);
+            const isNew = e.createdAt && (PAGE_LOADED_AT - e.createdAt < 7 * 24 * 60 * 60 * 1000);
             // تنسيق تاريخ الرفع
             const uploadDate = e.createdAt ? new Date(e.createdAt).toLocaleDateString('ar-EG', {
               year: 'numeric',

@@ -52,6 +52,7 @@ export default function ConfirmDialog() {
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <button
           type="button"
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- التركيز على «إلغاء» يمنع تأكيداً عرضياً بالEnter
           autoFocus
           onClick={() => settle(false)}
           className="btn-ghost-fire rounded-xl px-4 py-2.5 text-sm font-bold"

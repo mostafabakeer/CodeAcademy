@@ -49,7 +49,7 @@ export default function FeatureCard({
       <p className="text-sm leading-relaxed text-gray-400 mb-5">{description}</p>
 
       {/* Highlights list */}
-      <ul className="space-y-2.5" role="list" aria-label="مميزات">
+      <ul className="space-y-2.5" aria-label="مميزات">
         {highlights.map((highlight, i) => (
           <motion.li
             key={i}

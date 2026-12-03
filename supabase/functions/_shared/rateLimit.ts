@@ -15,11 +15,28 @@ function pruneExpired(): void {
   }
 }
 
+/** يفرّغ أقدم دلو عند امتلاء الذاكرة وكل الدلاء ما زالت نشطة. */
+function evictOldest(): void {
+  let oldestKey: string | null = null;
+  let oldestStart = Infinity;
+  for (const [k, v] of buckets) {
+    if (v.start < oldestStart) {
+      oldestStart = v.start;
+      oldestKey = k;
+    }
+  }
+  if (oldestKey !== null) buckets.delete(oldestKey);
+}
+
 function incr(key: string, max: number, windowMs: number): boolean {
   const now = Date.now();
   const cur = buckets.get(key);
   if (!cur || now - cur.start >= windowMs) {
-    if (!cur && buckets.size >= MAX_BUCKETS) pruneExpired();
+    if (!cur && buckets.size >= MAX_BUCKETS) {
+      pruneExpired();
+      // لو كل الدلاء نشطة، نُفرّغ الأقدم حتى لا تتجاوز الذاكرة الحدّ أبداً.
+      if (buckets.size >= MAX_BUCKETS) evictOldest();
+    }
     buckets.set(key, { count: 1, start: now, windowMs });
     return true;
   }

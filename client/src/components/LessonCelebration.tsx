@@ -42,6 +42,8 @@ export default function LessonCelebration({
   return (
     <>
       <Confetti show count={64} />
+      {/* النقر على الخلفية يغلق النافذة؛ الإغلاق بالكيبورد متاح عبر Escape. */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
         className="fixed inset-0 z-[59] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         onClick={onClose}

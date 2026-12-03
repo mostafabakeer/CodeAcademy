@@ -128,11 +128,10 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
       return () => window.clearTimeout(timer);
     }
 
-    let timer: number | undefined;
     const sync = getBootstrapSync(userId);
     // نعرض نسخة هذا المستخدم فقط — ولو لم توجد نُفرغ بيانات المستخدم السابق
     // فوراً بدل إظهارها حتى ينتهي الجلب (تسريب بين حسابين على نفس الجهاز).
-    timer = window.setTimeout(() => setData(sync), 0);
+    const timer = window.setTimeout(() => setData(sync), 0);
     // لا نطلق طلب bootstrap عند كل mount: البيانات الحديثة تُعرض فوراً بلا شبكة.
     // الجلب يحدث عند انتهاء صلاحيتها، أو عند تغيّر نسخة المحتوى (المزامنة الحيّة).
     const age = bootstrapAgeMs(userId);
@@ -141,13 +140,13 @@ export function useBootstrapData(userId: number | null | undefined): BootstrapSt
       const runTimer = window.setTimeout(() => run(false), 0);
       return () => {
         window.clearTimeout(runTimer);
-        if (timer) window.clearTimeout(timer);
+        window.clearTimeout(timer);
         abortRef.current?.abort();
       };
     }
 
     return () => {
-      if (timer) window.clearTimeout(timer);
+      window.clearTimeout(timer);
       abortRef.current?.abort();
     };
   }, [userId, run]);

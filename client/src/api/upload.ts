@@ -1,6 +1,5 @@
 import { api } from './client';
 import { playNotificationSound } from '../lib/notificationSound';
-import { useActionStore } from '../store/actionStore';
 
 export interface SignedUpload {
   uploadUrl: string;
@@ -115,17 +114,19 @@ export async function uploadFile(
       },
     });
 
-    console.log('[upload] Got signed URL:', { path: signed.path, uploadUrl: signed.uploadUrl?.substring(0, 50) + '...' });
-
     // استخدام XMLHttpRequest لدعم التقدم والإلغاء مع timeout
     await new Promise<void>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const UPLOAD_TIMEOUT_MS = 120_000; // 2 دقائق timeout للرفع
-      let timeoutId: ReturnType<typeof setTimeout>;
+      const timeoutId = setTimeout(() => {
+        xhr.abort();
+        reject(new Error('انتهت مهلة رفع الملف (120 ثانية) — تحقق من اتصالك بالإنترنت وحاول مجدداً'));
+      }, UPLOAD_TIMEOUT_MS);
 
       // إلغاء من الخارج
       if (options?.signal) {
         if (options.signal.aborted) {
+          clearTimeout(timeoutId);
           reject(new DOMException('Aborted', 'AbortError'));
           return;
         }
@@ -166,12 +167,6 @@ export async function uploadFile(
       xhr.setRequestHeader('x-upsert', 'true');
       xhr.setRequestHeader('Content-Type', contentType);
       xhr.send(file);
-
-      // تعيين timeout
-      timeoutId = setTimeout(() => {
-        xhr.abort();
-        reject(new Error('انتهت مهلة رفع الملف (120 ثانية) — تحقق من اتصالك بالإنترنت وحاول مجدداً'));
-      }, UPLOAD_TIMEOUT_MS);
     });
 
     const resultPath = bucket === 'notes' ? signed.path : signed.publicUrl;
@@ -229,9 +224,6 @@ export async function uploadFileWithAction(
   file: File,
   options?: Omit<UploadOptions, 'signal'>
 ): Promise<string> {
-  // Get setProgress from actionStore context
-  const setProgress = useActionStore.getState()?.active ?
-    (Object.values(useActionStore.getState().active).find(a => a.kind === 'upload')?.progress !== undefined) : false;
-
+  // التقدّم يصل من options.onProgress (يمرّره actionStore عبر setProgress).
   return uploadFile(bucket, file, options);
 }

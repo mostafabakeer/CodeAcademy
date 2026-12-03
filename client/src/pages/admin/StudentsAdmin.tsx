@@ -5,11 +5,8 @@ import Modal from '../../components/Modal';
 import ModalContent from '../../components/ModalContent';
 import StudentTable from '../../components/StudentTable';
 import StudentHeader from '../../components/StudentHeader';
-import StudentContent from '../../components/StudentContent';
 import StudentPagination from '../../components/StudentPagination';
 import ResetPanel from '../../components/ResetPanel';
-import LevelBadge from '../../components/LevelBadge';
-import ExamScores from '../../components/ExamScores';
 import { confirmDialog } from '../../components/ConfirmDialog';
 import type { GradeFilter, PasswordRequest, StudentFilter } from '../../types/admin';
 import { GRADE_KEYS, GRADE_LABEL_KEY } from '../../lib/grades';
@@ -136,13 +133,6 @@ interface ResetDiag {
   todayUnmatched: number;
 }
 
-const FILTERS: ReadonlyArray<{ key: StudentFilter; tKey: string }> = [
-  { key: 'all', tKey: 'admin.filterAll' },
-  { key: 'subscribed', tKey: 'admin.filterSubscribed' },
-  { key: 'unsubscribed', tKey: 'admin.filterUnsubscribed' },
-  { key: 'blocked', tKey: 'admin.filterBlocked' },
-];
-
 const GRADES: ReadonlyArray<{ key: GradeFilter; tKey: string }> = [
   { key: 'all', tKey: 'admin.gradeAll' },
   ...GRADE_KEYS.map((g) => ({ key: g as GradeFilter, tKey: GRADE_LABEL_KEY[g] })),
@@ -163,7 +153,7 @@ function readCache(): Student[] | null {
     if (Date.now() - parsed.at > CACHE_TTL) return null;
     return parsed.users as Student[];
   } catch {
-    try { localStorage.removeItem(CACHE_KEY); } catch {}
+    try { localStorage.removeItem(CACHE_KEY); } catch { /* تجاهل أخطاء التخزين */ }
     return null;
   }
 }
@@ -269,21 +259,7 @@ export default function StudentsAdmin() {
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    loadResetRequests();
-    loadResetDiag();
-  }, []);
-
   // Debounce search - already 150ms (better than the 200ms target in audit)
-
-  useEffect(() => {
-    if (!showResetPanel) return;
-    const id = setInterval(() => {
-      loadResetRequests();
-      loadResetDiag();
-    }, 20000);
-    return () => clearInterval(id);
-  }, [showResetPanel]);
 
   const counts = useMemo(() => {
     const gradeMatch = grade === 'all' ? allUsers : allUsers.filter((s) => s.grade === grade);
@@ -464,6 +440,21 @@ export default function StudentsAdmin() {
     }
   };
 
+  // تُستدعى بعد تعريف الدالتين (كانت قبلهما فيُخطئ ESLint: access before declaration).
+  useEffect(() => {
+    loadResetRequests();
+    loadResetDiag();
+  }, []);
+
+  useEffect(() => {
+    if (!showResetPanel) return;
+    const id = setInterval(() => {
+      loadResetRequests();
+      loadResetDiag();
+    }, 20000);
+    return () => clearInterval(id);
+  }, [showResetPanel]);
+
   const approveReset = async (r: PasswordRequest) => {
     if (!(await confirmDialog({ title: t('confirm.title'), message: t('admin.resetApproveConfirm'), danger: true, confirmText: t('common.confirm') }))) return;
     // نحجز النافذة الآن (قبل await) ثم نوجّهها لواتساب بعد وصول الكود.
@@ -624,7 +615,7 @@ export default function StudentsAdmin() {
 
       {error && <div className="rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-3 text-sm text-fire-300">{error}</div>}
 
-      {success && <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300" onClick={() => setSuccess('')}>{success}</div>}
+      {success && <button type="button" className="w-full rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-3 text-start text-sm text-emerald-300" onClick={() => setSuccess('')}>{success}</button>}
 
       {loading && allUsers.length === 0 ? (
         <div className="flex items-center justify-center gap-3 py-16 text-gray-400">

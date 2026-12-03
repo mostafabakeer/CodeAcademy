@@ -438,9 +438,7 @@ export interface PushSubscribeRequest {
   auth: string;
 }
 
-export interface PushTestRequest {
-  // empty
-}
+export type PushTestRequest = Record<string, never>;
 
 export interface PushPayload {
   title: string;

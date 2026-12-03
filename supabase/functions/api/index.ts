@@ -1245,6 +1245,10 @@ app.post('/exams/:id/submit', requireAuth, requireSubscriber, async (c) => {
   if (reqUser.role === 'student' && !gradeAllowed(exam.grade, reqUser.grade)) {
     return c.json({ error: 'الامتحان غير موجود' }, 404);
   }
+  // نفس حماية القراءة: لا يمكن تسليم امتحان مخفي حتى لو عرف الطالب المعرّف.
+  if (reqUser.role === 'student' && exam.isHidden) {
+    return c.json({ error: 'الامتحان غير موجود' }, 404);
+  }
 
   const [existing, pending] = await Promise.all([
     getResult(reqUser.id, id),
@@ -1365,22 +1369,9 @@ app.post('/exams/:id/submit', requireAuth, requireSubscriber, async (c) => {
         code: err.code,
         status: err.status,
       });
-      // Instead of throwing 500, return graded status with current data
-      const existingResult = await getResult(reqUser.id, exam.id);
-      const prev = existingResult ?? { userId: reqUser.id, examId: exam.id, best: 0, score: 0, correct: 0, total: 0, attempts: 0, answers: {}, history: [], at: 0 };
-      const best = Math.max(prev.best ?? 0, 0);
-      return c.json({
-        status: 'graded',
-        score: 0,
-        best,
-        correct: 0,
-        total: 0,
-        passed: best >= (exam.passingScore ?? 50),
-        earnedPoints: 0,
-        maximumPoints: 0,
-        attempts: (prev.attempts ?? 0) + 1,
-        review: [],
-      });
+      // لا نُظهر «تم التصحيح» بدرجة صفر بينما لم تُحفظ المحاولة إطلاقاً —
+      // كان ذلك يخدع الطالب ويُضيّع إجاباته. نُبلّغه بالفشل ليعيد المحاولة.
+      return c.json({ error: 'تعذّر حفظ إجابتك، تحقّق من الاتصال وحاول مرة أخرى' }, 500);
     }
   }
 
@@ -1407,21 +1398,8 @@ app.post('/exams/:id/submit', requireAuth, requireSubscriber, async (c) => {
       status: err.status,
       stack: err.stack,
     });
-    const existingResult = await getResult(reqUser.id, exam.id);
-    const prev = existingResult ?? { userId: reqUser.id, examId: exam.id, best: 0, score: 0, correct: 0, total: 0, attempts: 0, answers: {}, history: [], at: 0 };
-    const best = Math.max(prev.best ?? 0, 0);
-    return c.json({
-      status: 'graded',
-      score: 0,
-      best,
-      correct: 0,
-      total: 0,
-      passed: best >= (exam.passingScore ?? 50),
-      earnedPoints: 0,
-      maximumPoints: 0,
-      attempts: (prev.attempts ?? 0) + 1,
-      review: [],
-    });
+    // نفس السبب: لا نُعيد نتيجة وهمية بدرجة صفر بلا حفظ فعلي.
+    return c.json({ error: 'تعذّر حفظ إجابتك، تحقّق من الاتصال وحاول مرة أخرى' }, 500);
   }
 });
 

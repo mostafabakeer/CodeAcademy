@@ -100,6 +100,7 @@ export default function ActionOverlay() {
   const canCancel = blocking.kind === 'upload';
 
   return createPortal(
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- حوار تنبيه يستمع لـ Escape
     <div
       className="action-overlay"
       role="alertdialog"

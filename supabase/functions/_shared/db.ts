@@ -2216,7 +2216,13 @@ export async function getTopSlider(): Promise<SliderSlide[]> {
   if (topSliderCache && Date.now() - topSliderCache.at < TOP_SLIDER_CACHE_TTL) {
     return topSliderCache.slides;
   }
-  const { data } = await sb.from('app_config').select('value').eq('key', TOP_SLIDER_KEY).maybeSingle();
+  const { data, error } = await sb.from('app_config').select('value').eq('key', TOP_SLIDER_KEY).maybeSingle();
+  if (error) {
+    // خطأ قراءة مؤقت: لا نخزّن [] في الكاش (كان يُخفي السلايدر حتى انتهاء المدة).
+    console.error('[db] getTopSlider:', error.message);
+    if (topSliderCache) return topSliderCache.slides;
+    throw new Error(`[db] getTopSlider: ${error.message}`);
+  }
   const raw = (data?.value as any)?.slides;
   const slides = Array.isArray(raw)
     ? raw
@@ -2241,7 +2247,12 @@ export async function setTopSlider(input: unknown): Promise<SliderSlide[]> {
     .map((s: any, i: number) => normalizeSliderSlide(s, i))
     .filter((s: SliderSlide | null): s is SliderSlide => Boolean(s))
     .map((s, i) => ({ ...s, order: i }));
-  await sb.from('app_config').upsert({ key: TOP_SLIDER_KEY, value: { slides } }, { onConflict: 'key' });
+  const { error } = await sb.from('app_config').upsert({ key: TOP_SLIDER_KEY, value: { slides } }, { onConflict: 'key' });
+  if (error) {
+    // لا نُبطل الكاش ولا نُوهم الأدمن بالنجاح لو لم تُحفظ الشرائح فعلاً.
+    console.error('[db] setTopSlider:', error.message);
+    throw new Error(`[db] setTopSlider: ${error.message}`);
+  }
   topSliderCache = null;
   return slides;
 }

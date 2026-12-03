@@ -226,6 +226,7 @@ export function loadBootstrap(userId: number, force = false, signal?: AbortSigna
   if (existing) return subscribeToBootstrap(userId, existing, signal);
 
   const controller = new AbortController();
+  // eslint-disable-next-line prefer-const -- يُسنَد بعد إنشاء الـ promise الذي يشير إليه
   let flight!: InFlightBootstrap;
   const promise = fetchBootstrap(userId, controller.signal, true)
     .then((data) => {
@@ -438,7 +439,13 @@ const courseDetailCache = new Map<string, CourseDetailData>();
 function getWatchHash(watch: Record<number, VideoProgressLocal>): string {
   let hash = 0;
   for (const [id, v] of Object.entries(watch)) {
-    hash = ((hash << 5) - hash) + id.charCodeAt(0) + v.seconds;
+    // نستخدم معرّف الدرس كاملًا: أخذ أول حرف فقط كان يجعل الدروس 12 و19
+    // و15 تتشارك نفس البصمة ⇒ كاش تفاصيل قديم/خاطئ.
+    for (let i = 0; i < id.length; i++) {
+      hash = ((hash << 5) - hash) + id.charCodeAt(i);
+      hash |= 0;
+    }
+    hash = ((hash << 5) - hash) + (Number(v.seconds) || 0);
     hash |= 0;
   }
   return String(hash);
