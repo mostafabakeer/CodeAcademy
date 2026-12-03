@@ -7,6 +7,7 @@ import { uploadFile } from '../../api/upload';
 import AsyncButton from '../../components/AsyncButton';
 import { confirmDialog } from '../../components/ConfirmDialog';
 import { useAction } from '../../store/actionStore';
+import { optimizeImageFile, formatFileSize } from '../../lib/imageOptimize';
 
 interface Slide {
   id: string;
@@ -45,6 +46,7 @@ export default function SliderAdmin() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [uploadInfo, setUploadInfo] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const loadAbortRef = useRef<AbortController | null>(null);
 
@@ -119,8 +121,23 @@ export default function SliderAdmin() {
     setSaved(false);
     try {
       await run({ key: `slider:upload:${id}`, label: t('action.upload'), kind: 'upload' }, async () => {
-        const url = await uploadFile('images', file);
+        // ضغط تلقائي: أقصى عرض 1920px بجودة WebP 0.8 لتقليل زمن التحميل.
+        const optimized = await optimizeImageFile(file, {
+          maxWidth: 1920,
+          maxHeight: 1080,
+          quality: 0.8,
+        });
+        const url = await uploadFile('images', optimized);
         patch(id, { image: url });
+        if (optimized.size < file.size) {
+          setUploadInfo((prev) => ({
+            ...prev,
+            [id]: t('admin.imageCompressed', {
+              before: formatFileSize(file.size),
+              after: formatFileSize(optimized.size),
+            }),
+          }));
+        }
       });
     } catch (e) {
       setError((e as Error).message);
@@ -240,6 +257,14 @@ export default function SliderAdmin() {
                   />
                   {uploadingId === s.id && (
                     <p className="mt-1 text-xs text-ember-400" aria-live="polite">{t('admin.uploading')}...</p>
+                  )}
+                  <p className="mt-1 text-[11px] leading-relaxed text-gray-500">
+                    {t('admin.imageCompressHint')}
+                  </p>
+                  {uploadInfo[s.id] && (
+                    <p className="mt-1 text-[11px] font-bold text-emerald-400" aria-live="polite">
+                      ✓ {uploadInfo[s.id]}
+                    </p>
                   )}
                 </div>
 

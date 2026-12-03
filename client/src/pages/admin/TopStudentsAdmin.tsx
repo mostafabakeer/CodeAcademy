@@ -10,6 +10,7 @@ import AsyncButton from '../../components/AsyncButton';
 import { confirmDialog } from '../../components/ConfirmDialog';
 import { useAction } from '../../store/actionStore';
 import { GRADE_KEYS, GRADE_LABEL_KEY, isGradeKey } from '../../lib/grades';
+import { optimizeImageFile } from '../../lib/imageOptimize';
 
 interface TopStudent {
   id: number;
@@ -129,7 +130,8 @@ export default function TopStudentsAdmin() {
       await run(
         { key: 'topstudent:image', label: t('action.upload'), kind: 'upload' },
         async () => {
-          const url = await uploadFile('images', file);
+          const optimized = await optimizeImageFile(file, { maxWidth: 800, maxHeight: 800, quality: 0.85 });
+          const url = await uploadFile('images', optimized);
           setForm((f) => ({ ...f, image: url }));
         },
       );

@@ -586,6 +586,8 @@ export const ar = {
     sliderImageRequired: 'كل شريحة يجب أن تحتوي على صورة',
     sliderSaved: 'تم حفظ السلايدر بنجاح',
     sliderMax: 'الحد الأقصى {n} صورة',
+    imageCompressed: 'تم ضغط الصورة: {before} ← {after}',
+    imageCompressHint: 'تُضغط الصور تلقائيًا عند الرفع لتحميل أسرع.',
     examResults: 'نتائج الامتحانات',
     selectExam: 'اختر الامتحان',
     resultsTop3: 'أوائل الامتحان',

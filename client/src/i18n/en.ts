@@ -588,6 +588,8 @@ export const en: TranslationKeys = {
     sliderImageRequired: 'Every slide must have an image',
     sliderSaved: 'Slider saved successfully',
     sliderMax: 'Maximum {n} images',
+    imageCompressed: 'Image compressed: {before} → {after}',
+    imageCompressHint: 'Images are compressed automatically on upload for faster loading.',
     examResults: 'Exam results',
     selectExam: 'Select an exam',
     resultsTop3: 'Top 3 of the exam',

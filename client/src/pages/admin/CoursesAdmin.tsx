@@ -11,6 +11,7 @@ import GradeBadge from '../../components/GradeBadge';
 import AsyncButton from '../../components/AsyncButton';
 import { confirmDialog } from '../../components/ConfirmDialog';
 import { useAction } from '../../store/actionStore';
+import { optimizeImageFile } from '../../lib/imageOptimize';
 
 interface Course {
   id: number;
@@ -69,7 +70,8 @@ export default function CoursesAdmin() {
       await run(
         { key: 'course:image', label: t('action.upload'), kind: 'upload' },
         async ({ setProgress }) => {
-          const url = await uploadFile('images', file, {
+          const optimized = await optimizeImageFile(file, { maxWidth: 1280, maxHeight: 720, quality: 0.85 });
+          const url = await uploadFile('images', optimized, {
             grade: form.grade,
             onProgress: setProgress,
           });
