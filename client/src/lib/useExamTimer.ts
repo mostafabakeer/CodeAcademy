@@ -88,8 +88,9 @@ export function useExamDeadline({
   durationMinutes,
   active,
   ownerId = null,
-}: UseExamDeadlineOptions): { deadline: number | null } {
+}: UseExamDeadlineOptions): { deadline: number | null; expiredOnLoad: boolean } {
   const [deadline, setDeadline] = useState<number | null>(null);
+  const [expiredOnLoad, setExpiredOnLoad] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // بدء العدّاد من جديد أو استئناؤه من مهلة محفوظة (مرة واحدة لكل امتحان).
@@ -100,12 +101,25 @@ export function useExamDeadline({
         timeoutRef.current = null;
       }
       setDeadline(null);
+      setExpiredOnLoad(false);
       return;
     }
     const saved = readDeadline(examId, ownerId);
+    // مهلة محفوظة من محاولة سابقة انتهت أثناء غياب الطالب: لا نسلّم فوراً
+    // بمجرد فتح الصفحة — نُظهر شاشة واضحة تشرح انتهاء الوقت وتتيح التسليم.
+    if (saved !== null && saved <= Date.now()) {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+      setDeadline(saved);
+      setExpiredOnLoad(true);
+      return;
+    }
     const next = saved ?? Date.now() + durationMinutes * 60_000;
     if (!saved) writeDeadline(examId, ownerId, next);
     setDeadline(next);
+    setExpiredOnLoad(false);
 
     // نحسب الوقت المتبقي ونضبط setTimeout واحد فقط
     const remaining = next - Date.now();
@@ -137,7 +151,7 @@ export function useExamDeadline({
     return () => window.removeEventListener('storage', onStorage);
   }, [examId, ownerId]);
 
-  return { deadline };
+  return { deadline, expiredOnLoad };
 }
 
 /**
@@ -161,7 +175,9 @@ export function useExamAutoSubmit(
 
   // دالة التحقق من انتهاء الوقت
   const checkExpired = useCallback(() => {
-    if (!enabledRef.current || !deadline || submittedRef.current || isSubmitting) return false;
+    // deadline === 0 تعني «انتهى الوقت» (يضبطها مؤقّت useExamDeadline)،
+    // فلا نعتبرها «بلا مهلة» كما كان يحدث بـ !deadline.
+    if (!enabledRef.current || deadline === null || submittedRef.current || isSubmitting) return false;
 
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -174,7 +190,7 @@ export function useExamAutoSubmit(
 
   // التحقق الدوري (كل ثانية) - يعمل في التبويبات الخلفية في معظم المتصفحات الحديثة
   useEffect(() => {
-    if (!enabled || !deadline) {
+    if (!enabled || deadline === null) {
       if (checkIntervalRef.current) {
         clearInterval(checkIntervalRef.current);
         checkIntervalRef.current = null;
@@ -201,7 +217,7 @@ export function useExamAutoSubmit(
 
   // Page Visibility API: نتحقق عند عودة التبويب للواجهة
   useEffect(() => {
-    if (!enabled || !deadline || submittedRef.current || isSubmitting) return;
+    if (!enabled || deadline === null || submittedRef.current || isSubmitting) return;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {

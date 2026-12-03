@@ -684,7 +684,7 @@ export default function ExamTake() {
   // عدّاد الامتحان المرن: مهلة من timeLimit (دقائق)، تُستأنف من موعدها المحفوظ
   // بعد أي إعادة تحميل، وتُسلّم الإجابات تلقائيًا عند بلوغ الصفر.
   // الحساب هنا للموعد فقط؛ العدّ التنازلي المرئي داخل <ExamClock/>.
-  const { deadline } = useExamDeadline({
+  const { deadline, expiredOnLoad } = useExamDeadline({
     examId: id,
     durationMinutes: data?.exam.timeLimit ?? null,
     active: attemptInProgress && !!data && !result && !pendingReview && !showSavedReview,
@@ -700,7 +700,7 @@ export default function ExamTake() {
   useExamAutoSubmit(
     deadline,
     handleAutoSubmit,
-    attemptInProgress && !!data && !result && !pendingReview && !showSavedReview && !submitting && !loading,
+    attemptInProgress && !!data && !result && !pendingReview && !showSavedReview && !submitting && !loading && !expiredOnLoad,
     submitting // حماية: لا يستدعي auto-submit أثناء الإرسال اليدوي
   );
 
@@ -758,13 +758,61 @@ export default function ExamTake() {
           </div>
           {error && <div className="mt-4 rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-3 text-sm text-fire-300">{error}</div>}
           <button
-            onClick={() => { setError(''); setAttemptInProgress(true); }}
+            onClick={() => {
+              // محاولة جديدة تبدأ من الصفر: نمسح أي مهلة قديمة متبقية من محاولة
+              // سابقة (كانت تُستأنف منتهيةً فتُسلّم الامتحان فور الضغط على «ابدأ»).
+              if (id) clearExamTimer(id, ownerId);
+              setError('');
+              setAttemptInProgress(true);
+            }}
             disabled={questions.length === 0}
             className="btn-fire mt-6 w-full rounded-xl px-6 py-3 font-bold text-white disabled:opacity-50"
           >
             {t('common.start')}
           </button>
           {questions.length === 0 && <p className="mt-3 text-sm text-gray-400">{t('exam.noQuestions')}</p>}
+          <button onClick={() => navigate('/exams')} className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold">
+            {t('common.back')}
+          </button>
+        </motion.div>
+      </div>
+    );
+  }
+
+  // مهلة محفوظة انتهت أثناء غياب الطالب: لا نسلّم الإجابات صامتاً بمجرد الدخول —
+  // نوضّح السبب ونترك للطالب زر تسليم الإجابات المحفوظة.
+  if (expiredOnLoad && attemptInProgress && !result && !pendingReview) {
+    return (
+      <div className="mx-auto max-w-lg">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="card-fire rounded-3xl p-8 text-center"
+        >
+          <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-amber-500/20 text-4xl">⌛</div>
+          <h1 className="text-2xl font-black">{t('exam.timeExpiredTitle')}</h1>
+          <p className="mt-3 leading-relaxed text-gray-300">{t('exam.timeExpiredDetails')}</p>
+          {error && <div className="mt-4 rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-3 text-sm text-fire-300">{error}</div>}
+          <button
+            onClick={submit}
+            disabled={submitting}
+            className="btn-fire mt-6 w-full rounded-xl px-6 py-3 font-bold text-white disabled:opacity-50"
+          >
+            {submitting ? t('common.loading') : t('exam.submitSaved')}
+          </button>
+          <button
+            onClick={() => {
+              // محاولة جديدة من الصفر: نمسح المهلة المنتهية ثم نعيد تحميل البيانات
+              // حتى يبدأ العدّاد من جديد بدل البقاء عالقاً على شاشة الانتهاء.
+              if (id) clearExamTimer(id, ownerId);
+              setAttemptInProgress(false);
+              setReloadKey((key) => key + 1);
+            }}
+            disabled={submitting}
+            className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold disabled:opacity-50"
+          >
+            {t('exam.startNewAttempt')}
+          </button>
           <button onClick={() => navigate('/exams')} className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold">
             {t('common.back')}
           </button>
