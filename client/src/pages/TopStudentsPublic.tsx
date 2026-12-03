@@ -109,22 +109,14 @@ export default function TopStudentsPublic() {
     <div className="space-y-8">
       <Seo title={t('top.title')} description={t('top.subtitle')} path="/top-students" />
 
-      {/* سلايدر الصور — يُدار من لوحة الأدمن، ويختفي تماماً لو لا توجد صور نشطة */}
-      <TopStudentsSlider />
-
-      {/* Hero Section */}
+      {/* Hero Section — صور السلايدر تظهر كخلفية للقسم */}
       <motion.section
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
         className="relative overflow-hidden rounded-3xl border border-fire-500/25 shadow-2xl shadow-fire-950/60"
       >
-        <img
-          src="/login-hero.webp"
-          alt=""
-          fetchPriority="high"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top"
-        />
+        <TopStudentsSlider variant="background" fallbackSrc="/login-hero.webp" />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink-950/85 via-ink-950/55 to-ink-950/92" />
         <Sparkles />
 

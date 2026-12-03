@@ -130,9 +130,6 @@ export default function TopStudentsPrivate() {
 
   return (
     <div className="space-y-8">
-      {/* سلايدر الصور — يُدار من لوحة الأدمن، ويختفي تماماً لو لا توجد صور نشطة */}
-      <TopStudentsSlider />
-
       {error && boot && <StaleNotice message={error} onRetry={retry} />}
 
       {/* ١) ترتيبي الحقيقي في آخر امتحان — بدل الشهادة */}
@@ -141,6 +138,9 @@ export default function TopStudentsPrivate() {
         animate={{ opacity: 1, y: 0 }}
         className="pattern-dots relative overflow-hidden rounded-3xl border border-fire-500/25 bg-gradient-to-br from-ink-800 via-ink-850 to-ink-900 p-6 sm:p-8"
       >
+        {/* صور السلايدر كخلفية للقسم + طبقة تعتيم لتبقى النصوص مقروءة */}
+        <TopStudentsSlider variant="background" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-ink-950/80 via-ink-900/70 to-ink-950/85" />
         <div className="pointer-events-none absolute -top-24 -end-24 h-72 w-72 rounded-full bg-fire-600/25 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -start-10 h-72 w-72 rounded-full bg-ember-500/20 blur-3xl" />
         <Sparkles behind />

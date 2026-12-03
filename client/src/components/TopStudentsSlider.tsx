@@ -10,10 +10,22 @@ interface Props {
   /** شرائح جاهزة (اختياري). لو لم تُمرّر، يجلب المكوّن الشرائح بنفسه. */
   slides?: SliderSlide[];
   className?: string;
+  /**
+   * `card`: سلايدر مستقل بأسهم ونقاط وكابشن.
+   * `background`: صور متحركة تملأ خلفية القسم الأب (بدون أي عناصر تحكم).
+   */
+  variant?: 'card' | 'background';
+  /** صورة احتياطية تظهر لو لا توجد شرائح (لوضع الخلفية فقط). */
+  fallbackSrc?: string;
 }
 
 /** سلايدر صور متحرك لصفحة الأوائل — تحميل ذاتي، تبديل تلقائي، سحب على الموبايل. */
-export default function TopStudentsSlider({ slides: provided, className = '' }: Props) {
+export default function TopStudentsSlider({
+  slides: provided,
+  className = '',
+  variant = 'card',
+  fallbackSrc,
+}: Props) {
   const { t, lang } = useLang();
   const reducedMotion = useReducedMotion();
   const rtl = lang === 'ar';
@@ -67,9 +79,48 @@ export default function TopStudentsSlider({ slides: provided, className = '' }: 
     }
   }, [index, count, slides]);
 
-  if (count === 0) return null;
-
   const current = slides[index];
+
+  // وضع الخلفية: صور متحركة تملأ القسم الأب، وبدون أي عناصر تحكم.
+  // لو لا توجد شرائح نشطة نستخدم صورة احتياطية (مثل صورة الهيرو القديمة).
+  if (variant === 'background') {
+    if (!current) {
+      if (!fallbackSrc) return null;
+      return (
+        <img
+          src={fallbackSrc}
+          alt=""
+          fetchPriority="high"
+          className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-top ${className}`}
+        />
+      );
+    }
+    return (
+      <div className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`} aria-hidden="true">
+        <AnimatePresence initial={false}>
+          <motion.img
+            key={`${current.id}-${index}`}
+            src={current.image}
+            alt=""
+            draggable={false}
+            className="absolute inset-0 h-full w-full select-none object-cover object-center"
+            initial={{ opacity: 0, scale: reducedMotion ? 1 : 1.12 }}
+            animate={{ opacity: 1, scale: 1.04 }}
+            exit={{ opacity: 0 }}
+            transition={{
+              opacity: { duration: reducedMotion ? 0 : 0.9, ease: 'easeOut' },
+              scale: { duration: reducedMotion ? 0 : 7, ease: 'linear' },
+            }}
+            loading={index === 0 ? 'eager' : 'lazy'}
+            fetchPriority={index === 0 ? 'high' : 'auto'}
+          />
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  if (!current) return null;
+
   const title = rtl ? current.titleAr || current.titleEn : current.titleEn || current.titleAr;
   const subtitle = rtl
     ? current.subtitleAr || current.subtitleEn
