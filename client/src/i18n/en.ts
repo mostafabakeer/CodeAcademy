@@ -238,7 +238,6 @@ export const en: TranslationKeys = {
     questionsCount: 'Questions',
     timeLimit: 'Time',
     timeLeft: 'Time left',
-    timeLeftHint: 'Auto-submit at 00:00',
     submit: 'Finish exam',
     results: 'Your result',
     review: 'Review answers',

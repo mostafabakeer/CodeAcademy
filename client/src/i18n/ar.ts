@@ -236,7 +236,6 @@ export const ar = {
     questionsCount: 'أسئلة',
     timeLimit: 'الوقت',
     timeLeft: 'الوقت المتبقي',
-    timeLeftHint: 'تلقائي عند الصفر',
     submit: 'إنهاء الامتحان',
     results: 'نتيجتك',
     review: 'مراجعة الإجابات',

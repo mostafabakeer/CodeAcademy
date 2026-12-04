@@ -1244,8 +1244,8 @@ button:disabled,
   .action-overlay__ring { animation: none; }
 }
 
-/* =================== مؤقّت الامتحان العائم =================== */
-/* شرر نار متساقط من أعلى الشريط: يمثّل الوقت المنصرم وهو ينزل. */
+/* =================== مؤقّت الامتحان الدائري =================== */
+/* شرر نار متساقط داخل الدائرة: يمثّل الوقت المنصرم وهو ينزل. */
 @keyframes timerEmberFall {
   0% { transform: translate3d(0, 0, 0) scale(0.6); opacity: 0; }
   12% { opacity: 0.95; }
@@ -1261,24 +1261,77 @@ button:disabled,
   50% { box-shadow: 0 0 0 1px rgba(244, 63, 79, 0.9), 0 12px 38px -8px rgba(244, 63, 79, 0.95); }
 }
 
-.exam-timer {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  border-radius: 1rem;
-  border: 1px solid rgba(249, 115, 22, 0.28);
-  background:
-    radial-gradient(120% 140% at 0% 0%, rgba(249, 115, 22, 0.18), transparent 55%),
-    linear-gradient(135deg, rgba(23, 23, 27, 0.96), rgba(12, 12, 15, 0.97));
-  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(10px);
+/* موضع المؤقّت: أعلى الصفحة تحت الهيدر مباشرة.
+   على الجوال يتوسّط العرض ويُحجز له فراغ في أعلى المحتوى حتى لا يغطّي
+   بطاقة السؤال الأولى؛ وعلى الشاشات الكبيرة يجلس في الهامش خارج عمود المحتوى. */
+.exam-ring-dock {
+  position: fixed;
+  top: calc(var(--app-header-h, 64px) + 0.6rem);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
+  z-index: 30;
 }
 
-.exam-timer__embers {
+.exam-page--timed {
+  padding-top: 6.75rem;
+}
+
+@media (min-width: 1024px) {
+  .exam-ring-dock {
+    inset-inline: auto 0.75rem;
+    margin-inline: 0;
+  }
+  .exam-page--timed {
+    padding-top: 0;
+  }
+}
+
+@media print {
+  .exam-ring-dock {
+    display: none;
+  }
+}
+
+.exam-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  border: 1px solid rgba(249, 115, 22, 0.28);
+  background: radial-gradient(circle at 50% 28%, rgba(249, 115, 22, 0.16), rgba(9, 9, 11, 0.94) 64%);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(8px);
+  isolation: isolate;
+}
+
+.exam-ring__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.exam-ring__track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.09);
+  stroke-width: 7;
+}
+
+.exam-ring__progress {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.95s linear;
+  filter: drop-shadow(0 0 4px rgba(249, 115, 22, 0.55));
+}
+
+.exam-ring__embers {
   position: absolute;
   inset: 0;
   z-index: 0;
   overflow: hidden;
+  border-radius: 9999px;
   pointer-events: none;
 }
 
@@ -1295,40 +1348,60 @@ button:disabled,
   animation: timerEmberFall var(--dur, 1.8s) linear var(--delay, 0s) infinite;
 }
 
-.exam-timer__flame {
-  font-size: 1.35rem;
+.exam-ring__center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.exam-ring__flame {
+  font-size: 0.8rem;
   line-height: 1;
   animation: timerFlameFlicker 1.6s ease-in-out infinite;
 }
 
-.exam-timer__progress {
-  height: 100%;
-  border-radius: 9999px;
-  background: linear-gradient(90deg, #34d399, #fbbf24 55%, #f97316);
-  transition: width 0.9s linear;
+.exam-ring__time {
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
 
-.exam-timer--warning {
-  border-color: rgba(251, 191, 36, 0.5);
-}
-.exam-timer--warning .exam-timer__progress {
-  background: linear-gradient(90deg, #fbbf24, #f97316);
+.exam-ring__time--long {
+  font-size: 0.62rem;
 }
 
-.exam-timer--critical {
-  border-color: rgba(244, 63, 79, 0.75);
+.exam-ring--warning {
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.exam-ring--critical {
+  border-color: rgba(244, 63, 79, 0.8);
   animation: timerDangerPulse 1.2s ease-in-out infinite;
 }
-.exam-timer--critical .exam-timer__progress {
-  background: linear-gradient(90deg, #f97316, #f43f4e);
+.exam-ring--critical .exam-ring__progress {
+  filter: drop-shadow(0 0 6px rgba(244, 63, 79, 0.9));
 }
-.exam-timer--critical .exam-timer__flame {
+.exam-ring--critical .exam-ring__time {
+  color: #fecdd3;
+}
+.exam-ring--critical .exam-ring__flame {
   animation-duration: 0.7s;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .timer-ember,
-  .exam-timer__flame,
-  .exam-timer--critical { animation: none !important; }
-  .exam-timer__progress { transition: none; }
+  .exam-ring__flame,
+  .exam-ring--critical { animation: none !important; }
+  .exam-ring__progress { transition: none; }
 }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, useCallback, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, useCallback, useId, type CSSProperties } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useLang } from '../i18n';
@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import ProgressBar from '../components/ProgressBar';
 import Confetti from '../components/Confetti';
-import { useExamDeadline, formatExamClock, clearExamTimer, useExamAutoSubmit } from '../lib/useExamTimer';
+import { useExamDeadline, formatExamClock, clearExamTimer, useExamAutoSubmit, hasExamAttempt, adoptExamAttempt, beginExamAttempt } from '../lib/useExamTimer';
 import { touchStreak } from '../lib/streak';
 import { playSuccessChime, unlockAudio } from '../lib/sound';
 import { EXAM_MAX_POINTS, examPointsForScore, examPointsFromResults } from '../lib/stats';
@@ -398,30 +398,35 @@ function ReviewPanel({ review, result, canRetake, onRetake, onBack, celebrate = 
 
 /**
  * شرر المؤقّت: قيم ثابتة (بلا Math.random) حتى لا تتغيّر مع كل إعادة رسم.
- * كل شرارة تنزل من أعلى الشريط للأسفل — استعارة بصرية لسقوط الوقت.
+ * كل شرارة تنزل من أعلى الدائرة للأسفل — استعارة بصرية لسقوط الوقت.
  */
-const TIMER_EMBERS = Array.from({ length: 14 }, (_, i) => ({
-  x: (i * 37 + 9) % 97,
-  size: 3 + (i % 3),
-  duration: 1.4 + ((i * 7) % 9) / 10,
-  delay: ((i * 13) % 18) / 10,
-  drift: ((i % 5) - 2) * 4,
+const TIMER_EMBERS = Array.from({ length: 9 }, (_, i) => ({
+  x: 14 + ((i * 23) % 72),
+  size: 2 + (i % 2),
+  duration: 1.2 + ((i * 5) % 7) / 10,
+  delay: ((i * 11) % 14) / 10,
+  drift: ((i % 3) - 1) * 5,
 }));
 
 /**
- * ساعة الامتحان في مكوّن مستقل: التحديث كل ثانية يُعيد رسم هذا المكوّن الصغير
- * فقط، لا صفحة الامتحان كلها. تظهر كشريط عائم ثابت لا يختفي مع السكرول.
+ * مؤقّت دائري صغير في أول الصفحة: حلقة تقدّم SVG تتفرّغ مع الوقت، وشرر نار
+ * يتساقط في الفراغ داخلها. مكوّن مستقل حتى لا يُعيد رسم صفحة الامتحان كلها
+ * كل ثانية.
  */
-const ExamClock = memo(function ExamClock({
+const ExamTimerRing = memo(function ExamTimerRing({
   deadline,
   enabled,
   totalMs,
+  size = 84,
 }: {
   deadline: number;
   enabled: boolean;
   totalMs?: number | null;
+  size?: number;
 }) {
   const { t } = useLang();
+  const rawId = useId();
+  const gradientId = `exam-ring-grad-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [remainingMs, setRemainingMs] = useState(() => Math.max(0, deadline - Date.now()));
 
   useEffect(() => {
@@ -436,14 +441,26 @@ const ExamClock = memo(function ExamClock({
   }, [deadline, enabled]);
 
   const total = totalMs && totalMs > 0 ? totalMs : null;
-  const ratio = total ? Math.max(0, Math.min(1, remainingMs / total)) : null;
+  const ratio = total ? Math.max(0, Math.min(1, remainingMs / total)) : 1;
   const critical = remainingMs <= 60_000;
   const warning = !critical && remainingMs <= 5 * 60_000;
-  const tone = critical ? 'exam-timer--critical' : warning ? 'exam-timer--warning' : '';
+  const tone = critical ? 'exam-ring--critical' : warning ? 'exam-ring--warning' : '';
+  const clock = formatExamClock(remainingMs);
+
+  // حلقة نصف قطرها 44 داخل viewBox 100×100.
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
 
   return (
-    <div className={`exam-timer ${tone}`} role="timer" aria-label={t('exam.timeLeft')}>
-      <div className="exam-timer__embers" aria-hidden="true">
+    <div
+      className={`exam-ring ${tone}`}
+      style={{ width: size, height: size }}
+      role="timer"
+      title={`${t('exam.timeLeft')} — ${clock}`}
+      aria-label={`${t('exam.timeLeft')} ${clock}`}
+    >
+      {/* الشرر داخل الفراغ الدائري، خلف الأرقام */}
+      <div className="exam-ring__embers" aria-hidden="true">
         {TIMER_EMBERS.map((ember, i) => (
           <span
             key={i}
@@ -455,28 +472,36 @@ const ExamClock = memo(function ExamClock({
                 '--dur': `${ember.duration}s`,
                 '--delay': `${ember.delay}s`,
                 '--drift': `${ember.drift}px`,
+                '--fall': `${size - 10}px`,
               } as CSSProperties
             }
           />
         ))}
       </div>
-      <div className="relative z-10 flex items-center gap-3 px-4 py-2.5">
-        <span className="exam-timer__flame" aria-hidden="true">🔥</span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-200/70">{t('exam.timeLeft')}</p>
-          <p className={`text-2xl font-black leading-none tabular-nums ${critical ? 'text-fire-300' : 'text-white'}`}>
-            {formatExamClock(remainingMs)}
-          </p>
-        </div>
-        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-bold text-gray-300">
-          {t('exam.timeLeftHint')}
-        </span>
+      <svg viewBox="0 0 100 100" className="exam-ring__svg" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fbbf24" />
+            <stop offset="55%" stopColor="#f97316" />
+            <stop offset="100%" stopColor="#f43f4e" />
+          </linearGradient>
+        </defs>
+        <circle cx="50" cy="50" r={radius} className="exam-ring__track" />
+        <circle
+          cx="50"
+          cy="50"
+          r={radius}
+          className="exam-ring__progress"
+          stroke={`url(#${gradientId})`}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - ratio)}
+          transform="rotate(-90 50 50)"
+        />
+      </svg>
+      <div className="exam-ring__center">
+        <span className="exam-ring__flame" aria-hidden="true">🔥</span>
+        <span className={`exam-ring__time ${clock.length > 5 ? 'exam-ring__time--long' : ''}`}>{clock}</span>
       </div>
-      {ratio !== null && (
-        <div className="relative z-10 h-1.5 w-full overflow-hidden bg-black/50" aria-hidden="true">
-          <div className="exam-timer__progress" style={{ width: `${ratio * 100}%` }} />
-        </div>
-      )}
     </div>
   );
 });
@@ -535,10 +560,17 @@ export default function ExamTake() {
           // مسودة موجودة = محاولة جارية (ربما إعادة) بعد إعادة تحميل الصفحة → نستأنفها.
           // أول فتح بلا مسودة = شاشة بداية؛ المؤقّت لا يبدأ إلا بعد ضغط "ابدأ".
           const hasDraft = Object.keys(draft.answers).length + Object.keys(draft.essayAnswers).length > 0;
-          const inProgress = !d.pendingSubmission && hasDraft;
-          // مؤقّت متبقٍ من محاولة سابقة بلا مسودة (لم يُسلَّم أو أُلغي): نمسحه
-          // حتى يبدأ الطالب بوقت كامل بدل أن يُسلَّم الامتحان فور الدخول.
-          if (!inProgress && id) clearExamTimer(id, ownerId);
+          // المحاولة تُعرَّف بعلامة صريحة أو بمسودة قديمة (ترقية). لا نعتمد على
+          // المسودة وحدها: الطالب قد يكون بدأ ولم يجب بعد، فكان المؤقّت يُمسح
+          // عند كل إعادة تحميل ويعود الوقت للرقم الأساسي.
+          const marker = !!id && hasExamAttempt(id, ownerId);
+          const inProgress = !d.pendingSubmission && (hasDraft || marker);
+          if (inProgress) {
+            if (!marker && id) adoptExamAttempt(id, ownerId);
+          } else if (id) {
+            // لا محاولة مفتوحة ⇒ مؤقّت يتيم من نسخة سابقة: نمسحه ليبدأ الطالب بوقت كامل.
+            clearExamTimer(id, ownerId);
+          }
           setAttemptInProgress(inProgress);
         }
       })
@@ -700,7 +732,8 @@ export default function ExamTake() {
   const retake = () => {
     if (id) {
       clearDraft(id, ownerId);
-      clearExamTimer(id, ownerId);
+      // محاولة جديدة بوقت كامل من أول لحظة (وليس مسحاً فقط).
+      beginExamAttempt(id, ownerId, data?.exam.timeLimit ?? null);
     }
     setResult(null);
     setPointsGained(0);
@@ -741,7 +774,7 @@ export default function ExamTake() {
 
   // عدّاد الامتحان المرن: مهلة من timeLimit (دقائق)، تُستأنف من موعدها المحفوظ
   // بعد أي إعادة تحميل، وتُسلّم الإجابات تلقائيًا عند بلوغ الصفر.
-  // الحساب هنا للموعد فقط؛ العدّ التنازلي المرئي داخل <ExamClock/>.
+  // الحساب هنا للموعد فقط؛ العدّ التنازلي المرئي داخل <ExamTimerRing/>.
   const { deadline } = useExamDeadline({
     examId: id,
     durationMinutes: data?.exam.timeLimit ?? null,
@@ -817,9 +850,9 @@ export default function ExamTake() {
           {error && <div className="mt-4 rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-3 text-sm text-fire-300">{error}</div>}
           <button
             onClick={() => {
-              // محاولة جديدة تبدأ من الصفر: نمسح أي مهلة قديمة متبقية من محاولة
-              // سابقة (كانت تُستأنف منتهيةً فتُسلّم الامتحان فور الضغط على «ابدأ»).
-              if (id) clearExamTimer(id, ownerId);
+              // محاولة جديدة تبدأ من الصفر: نمسح أي مهلة قديمة ونثبّت الموعد
+              // الجديد فوراً حتى لا تُعيد إعادةُ التحميل الوقتَ للرقم الأساسي.
+              if (id) beginExamAttempt(id, ownerId, exam.timeLimit);
               setError('');
               setAttemptInProgress(true);
             }}
@@ -966,17 +999,15 @@ export default function ExamTake() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 pb-32">
-      {/* مؤقّت عائم ثابت: يظل ظاهراً أثناء السكرول ليعرف الطالب الوقت طوال الامتحان */}
+    <div className={`mx-auto max-w-3xl space-y-6 ${deadline !== null ? 'exam-page--timed' : ''}`}>
+      {/* مؤقّت دائري صغير أعلى الصفحة، يظل ثابتاً تحت الهيدر أثناء السكرول */}
       {deadline !== null && (
-        <div className="fixed inset-x-0 bottom-3 z-30 flex justify-center px-3 print:hidden">
-          <div className="w-full max-w-sm">
-            <ExamClock
-              deadline={deadline}
-              enabled={!!data && !submitting && !loading}
-              totalMs={exam.timeLimit ? exam.timeLimit * 60_000 : null}
-            />
-          </div>
+        <div className="exam-ring-dock">
+          <ExamTimerRing
+            deadline={deadline}
+            enabled={!!data && !submitting && !loading}
+            totalMs={exam.timeLimit ? exam.timeLimit * 60_000 : null}
+          />
         </div>
       )}
 

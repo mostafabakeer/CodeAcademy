@@ -2,15 +2,24 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { getLocal, setLocal, removeLocal } from './storage';
 
 const TIMER_PREFIX = 'exam_timer:';
+const ATTEMPT_PREFIX = 'exam_attempt:';
 const STORAGE_ROOT = 'codeacademy_';
 
 interface DeadlineEntry {
   deadline: number;
 }
 
+interface AttemptEntry {
+  startedAt: number;
+}
+
 function timerKey(examId: string, ownerId?: number | null): string {
   // مفتاح لكل مستخدم: وإلا استأنف الطالب التالي على نفس الجهاز عدّاد الطالب السابق.
   return `${TIMER_PREFIX}${ownerId ?? 'anon'}:${examId}`;
+}
+
+function attemptKey(examId: string, ownerId?: number | null): string {
+  return `${ATTEMPT_PREFIX}${ownerId ?? 'anon'}:${examId}`;
 }
 
 function legacyTimerKey(examId: string): string {
@@ -36,13 +45,10 @@ function readDeadline(examId: string, ownerId?: number | null): number | null {
   const current = parse(getLocal(timerKey(examId, ownerId)));
   if (current !== null) return current;
 
-  // ترحيل المفتاح القديم (بلا مالك) مرة واحدة حتى لا يفقد الطالب وقته المتبقي.
-  const legacy = parse(getLocal(legacyTimerKey(examId)));
-  if (legacy !== null) {
-    writeDeadline(examId, ownerId, legacy);
-    removeLocal(legacyTimerKey(examId));
-  }
-  return legacy;
+  // المفتاح القديم (بلا مالك) قد يحمل وقت حساب آخر على جهاز مشترك،
+  // فلا نتبنّاه أبداً — نحذفه مرة واحدة حتى لا يُسلَّم الامتحان فور الدخول.
+  removeLocal(legacyTimerKey(examId));
+  return null;
 }
 
 function writeDeadline(examId: string, ownerId: number | null | undefined, deadline: number): void {
@@ -50,10 +56,51 @@ function writeDeadline(examId: string, ownerId: number | null | undefined, deadl
   setLocal(timerKey(examId, ownerId), JSON.stringify(entry));
 }
 
-/** يُستدعى عند التسليم الناجح أو بدء محاولة جديدة لمسح أي مهلة قديمة. */
+/** هل توجد محاولة امتحان مفتوحة لهذا المستخدم؟ (حتى لو لم يجب على أي سؤال) */
+export function hasExamAttempt(examId: string, ownerId?: number | null): boolean {
+  const raw = getLocal(attemptKey(examId, ownerId));
+  if (!raw) return false;
+  try {
+    const entry = JSON.parse(raw) as AttemptEntry;
+    return typeof entry?.startedAt === 'number' && Number.isFinite(entry.startedAt);
+  } catch {
+    return false;
+  }
+}
+
+function writeAttemptMarker(examId: string, ownerId: number | null | undefined): void {
+  const entry: AttemptEntry = { startedAt: Date.now() };
+  setLocal(attemptKey(examId, ownerId), JSON.stringify(entry));
+}
+
+/**
+ * يبدأ محاولة جديدة: يمسح أي مؤقّت/علامة قديمة، ثم يثبّت العلامة والموعد
+ * معاً. كتابة الموعد هنا (لا انتظاراً لتأثير الهوك) تضمن أن إعادة التحميل
+ * مباشرة بعد «ابدأ» لا تُعيد الوقت للرقم الأساسي.
+ */
+export function beginExamAttempt(
+  examId: string,
+  ownerId: number | null | undefined,
+  durationMinutes?: number | null
+): void {
+  clearExamTimer(examId, ownerId);
+  writeAttemptMarker(examId, ownerId);
+  const minutes = Number(durationMinutes);
+  if (Number.isFinite(minutes) && minutes > 0) {
+    writeDeadline(examId, ownerId, Date.now() + minutes * 60_000);
+  }
+}
+
+/** يتبنّى محاولة قديمة (مسودة موجودة بلا علامة) بلا المساس بوقتها المتبقي. */
+export function adoptExamAttempt(examId: string, ownerId?: number | null): void {
+  if (!hasExamAttempt(examId, ownerId)) writeAttemptMarker(examId, ownerId);
+}
+
+/** يُستدعى عند التسليم أو الإلغاء: ينهي المحاولة ويمسح مؤقّتها وعلامتها. */
 export function clearExamTimer(examId: string, ownerId?: number | null): void {
   removeLocal(timerKey(examId, ownerId));
   removeLocal(legacyTimerKey(examId));
+  removeLocal(attemptKey(examId, ownerId));
 }
 
 /** تنسيق ثابت حصري للعرض: `MM:SS` أو `H:MM:SS`. */
