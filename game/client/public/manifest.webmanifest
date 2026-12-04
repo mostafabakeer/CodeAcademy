@@ -1,0 +1,21 @@
+{
+  "name": "عالم دكتور كود",
+  "short_name": "دكتور كود",
+  "description": "جزيرة ثلاثية الأبعاد للتعلم واللعب — أسئلة، تحديات، وساحة نخبة.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#08080d",
+  "theme_color": "#08080d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

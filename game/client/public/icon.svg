@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="عالم دكتور كود">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.55" stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#e11d31"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="#0b0b14"/>
+  <rect x="14" y="14" width="484" height="484" rx="104" fill="url(#bg)"/>
+  <rect x="14" y="14" width="484" height="242" rx="104" fill="url(#shine)"/>
+  <g fill="none" stroke="#0b0b14" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" opacity="0.92">
+    <path d="M256 108 L392 176 L392 318 L256 386 L120 318 L120 176 Z"/>
+    <path d="M120 176 L256 244 L392 176"/>
+    <path d="M256 244 L256 386"/>
+  </g>
+  <g fill="#ffffff" font-family="Cairo, system-ui, sans-serif" font-weight="800" text-anchor="middle">
+    <text x="256" y="492" font-size="0">عالم دكتور كود</text>
+  </g>
+  <g fill="#0b0b14" font-family="Cairo, system-ui, sans-serif" font-weight="800" text-anchor="middle" opacity="0.9">
+    <text x="256" y="318" font-size="140" letter-spacing="4">DR</text>
+  </g>
+</svg>

@@ -30,3 +30,6 @@ Thumbs.db
 
 # wrangler local build output
 .wrangler/
+
+# game secrets
+.env.game.local

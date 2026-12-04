@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#08080d" />
+    <meta name="description" content="عالم دكتور كود — جزيرة ثلاثية الأبعاد للتعلم واللعب مع أصدقائك." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <title>عالم دكتور كود</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <!-- Loading -->
+      <div id="boot" class="screen">
+        <div class="boot-inner">
+          <div class="logo-mark">DR</div>
+          <h1>عالم دكتور كود</h1>
+          <div class="bar"><i id="boot-bar"></i></div>
+          <p id="boot-text">بيتم تحميل الجزيرة…</p>
+        </div>
+      </div>
+
+      <!-- Login -->
+      <div id="login" class="screen hidden">
+        <div class="card">
+          <div class="logo-mark small">DR</div>
+          <h2>ادخل الجزيرة</h2>
+          <p class="muted">نسخة تجريبية — اسم مستعار + رقم سري من 4 لـ 6 أرقام</p>
+          <input
+            id="username"
+            maxlength="16"
+            placeholder="اسمك المستعار"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <input
+            id="pin"
+            type="password"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="الرقم السري (4–6 أرقام)"
+            autocomplete="new-password"
+            spellcheck="false"
+          />
+          <select id="grade">
+            <option value="11">الصف الثاني الثانوي</option>
+            <option value="12">الصف الثالث الثانوي</option>
+            <option value="10">الصف الأول الثانوي</option>
+          </select>
+          <button id="enter" class="primary">ابدأ اللعب</button>
+          <p id="login-error" class="error"></p>
+          <p class="muted tiny">أول مرة؟ الرقم السري بيتسجل معاك — احفظه، هو اللي بيدخلك تاني.</p>
+        </div>
+      </div>
+
+      <!-- HUD -->
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="pill coins"><span class="coin-ico">GC</span><b id="hud-coins">0</b></div>
+          <div class="pill ap"><span class="ap-ico">AP</span><b id="hud-ap">0</b></div>
+          <div class="pill"><span>⭐</span><b id="hud-level">1</b></div>
+          <div class="pill" id="hud-zone">الساحة الآمنة</div>
+          <div class="pill net" id="hud-session">30:00</div>
+          <div class="pill net" id="hud-net">…</div>
+        </div>
+
+        <div class="hpbar"><i id="hud-hp"></i><b id="hud-hp-text">100</b></div>
+
+        <div class="hud-bottom">
+          <div id="joystick" class="joystick"><i></i></div>
+          <div class="actions">
+            <button id="btn-action" class="round action" title="تفاعل">✦</button>
+            <button id="btn-attack" class="round attack hidden" title="هجوم">⚔</button>
+          </div>
+        </div>
+
+        <div class="side-buttons">
+          <button id="btn-style" class="round small" title="تخصيص">🎨</button>
+          <button id="btn-shop" class="round small" title="المتجر">🛍</button>
+          <button id="btn-bank" class="round small" title="البنك">🏦</button>
+          <button id="btn-board" class="round small" title="الصدارة">🏆</button>
+          <button id="btn-chat" class="round small" title="الشات">💬</button>
+          <button id="btn-mute" class="round small" title="الصوت">🔊</button>
+        </div>
+
+        <div id="toast" class="toast"></div>
+        <div id="players"></div>
+      </div>
+
+      <!-- Question modal -->
+      <div id="quiz" class="overlay hidden">
+        <div class="sheet">
+          <div class="sheet-head">
+            <span id="quiz-lesson" class="muted"></span>
+            <span id="quiz-timer" class="timer">15</span>
+          </div>
+          <h3 id="quiz-text"></h3>
+          <div id="quiz-options" class="options"></div>
+          <div id="quiz-result" class="result hidden"></div>
+          <button id="quiz-close" class="ghost hidden">إغلاق</button>
+        </div>
+      </div>
+
+      <!-- Shop / bank / board -->
+      <div id="panel" class="overlay hidden">
+        <div class="sheet">
+          <div class="sheet-head">
+            <h3 id="panel-title"></h3>
+            <button id="panel-close" class="ghost small">✕</button>
+          </div>
+          <div id="panel-body" class="panel-body"></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
