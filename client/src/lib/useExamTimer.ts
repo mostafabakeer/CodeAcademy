@@ -88,9 +88,8 @@ export function useExamDeadline({
   durationMinutes,
   active,
   ownerId = null,
-}: UseExamDeadlineOptions): { deadline: number | null; expiredOnLoad: boolean } {
+}: UseExamDeadlineOptions): { deadline: number | null } {
   const [deadline, setDeadline] = useState<number | null>(null);
-  const [expiredOnLoad, setExpiredOnLoad] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // بدء العدّاد من جديد أو استئناؤه من مهلة محفوظة (مرة واحدة لكل امتحان).
@@ -101,25 +100,15 @@ export function useExamDeadline({
         timeoutRef.current = null;
       }
       setDeadline(null);
-      setExpiredOnLoad(false);
       return;
     }
+    // مهلة محفوظة انتهت أثناء غياب الطالب تُستأنف كما هي، فيُسلَّم الامتحان
+    // تلقائياً فور العودة (المطلوب). أما المحاولة الجديدة فيُمسح مؤقّتها القديم
+    // في ExamTake قبل تفعيل هذا الهوك، فلا يُسلَّم الامتحان فور أول دخول.
     const saved = readDeadline(examId, ownerId);
-    // مهلة محفوظة من محاولة سابقة انتهت أثناء غياب الطالب: لا نسلّم فوراً
-    // بمجرد فتح الصفحة — نُظهر شاشة واضحة تشرح انتهاء الوقت وتتيح التسليم.
-    if (saved !== null && saved <= Date.now()) {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-        timeoutRef.current = null;
-      }
-      setDeadline(saved);
-      setExpiredOnLoad(true);
-      return;
-    }
     const next = saved ?? Date.now() + durationMinutes * 60_000;
     if (!saved) writeDeadline(examId, ownerId, next);
     setDeadline(next);
-    setExpiredOnLoad(false);
 
     // نحسب الوقت المتبقي ونضبط setTimeout واحد فقط
     const remaining = next - Date.now();
@@ -151,7 +140,7 @@ export function useExamDeadline({
     return () => window.removeEventListener('storage', onStorage);
   }, [examId, ownerId]);
 
-  return { deadline, expiredOnLoad };
+  return { deadline };
 }
 
 /**

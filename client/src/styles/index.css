@@ -1243,3 +1243,92 @@ button:disabled,
   .toast { animation-duration: 0.01ms; }
   .action-overlay__ring { animation: none; }
 }
+
+/* =================== مؤقّت الامتحان العائم =================== */
+/* شرر نار متساقط من أعلى الشريط: يمثّل الوقت المنصرم وهو ينزل. */
+@keyframes timerEmberFall {
+  0% { transform: translate3d(0, 0, 0) scale(0.6); opacity: 0; }
+  12% { opacity: 0.95; }
+  70% { opacity: 0.65; }
+  100% { transform: translate3d(var(--drift, 0px), var(--fall, 54px), 0) scale(0.25); opacity: 0; }
+}
+@keyframes timerFlameFlicker {
+  0%, 100% { transform: scale(1) rotate(-2deg); filter: drop-shadow(0 0 6px rgba(249, 115, 22, 0.75)); }
+  50% { transform: scale(1.08) rotate(2deg); filter: drop-shadow(0 0 12px rgba(244, 63, 79, 0.85)); }
+}
+@keyframes timerDangerPulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(244, 63, 79, 0.45), 0 12px 32px -12px rgba(244, 63, 79, 0.55); }
+  50% { box-shadow: 0 0 0 1px rgba(244, 63, 79, 0.9), 0 12px 38px -8px rgba(244, 63, 79, 0.95); }
+}
+
+.exam-timer {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 1rem;
+  border: 1px solid rgba(249, 115, 22, 0.28);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(249, 115, 22, 0.18), transparent 55%),
+    linear-gradient(135deg, rgba(23, 23, 27, 0.96), rgba(12, 12, 15, 0.97));
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(10px);
+}
+
+.exam-timer__embers {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.timer-ember {
+  position: absolute;
+  top: -4px;
+  left: var(--x);
+  width: var(--s, 4px);
+  height: var(--s, 4px);
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, #fff7ed, #fdba74 50%, #f97316 100%);
+  box-shadow: 0 0 6px 1px rgba(249, 115, 22, 0.85);
+  opacity: 0;
+  animation: timerEmberFall var(--dur, 1.8s) linear var(--delay, 0s) infinite;
+}
+
+.exam-timer__flame {
+  font-size: 1.35rem;
+  line-height: 1;
+  animation: timerFlameFlicker 1.6s ease-in-out infinite;
+}
+
+.exam-timer__progress {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #34d399, #fbbf24 55%, #f97316);
+  transition: width 0.9s linear;
+}
+
+.exam-timer--warning {
+  border-color: rgba(251, 191, 36, 0.5);
+}
+.exam-timer--warning .exam-timer__progress {
+  background: linear-gradient(90deg, #fbbf24, #f97316);
+}
+
+.exam-timer--critical {
+  border-color: rgba(244, 63, 79, 0.75);
+  animation: timerDangerPulse 1.2s ease-in-out infinite;
+}
+.exam-timer--critical .exam-timer__progress {
+  background: linear-gradient(90deg, #f97316, #f43f4e);
+}
+.exam-timer--critical .exam-timer__flame {
+  animation-duration: 0.7s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timer-ember,
+  .exam-timer__flame,
+  .exam-timer--critical { animation: none !important; }
+  .exam-timer__progress { transition: none; }
+}

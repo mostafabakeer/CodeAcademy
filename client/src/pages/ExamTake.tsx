@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, useCallback } from 'react';
+import { memo, useEffect, useRef, useState, useCallback, type CSSProperties } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useLang } from '../i18n';
@@ -397,16 +397,31 @@ function ReviewPanel({ review, result, canRetake, onRetake, onBack, celebrate = 
 }
 
 /**
+ * شرر المؤقّت: قيم ثابتة (بلا Math.random) حتى لا تتغيّر مع كل إعادة رسم.
+ * كل شرارة تنزل من أعلى الشريط للأسفل — استعارة بصرية لسقوط الوقت.
+ */
+const TIMER_EMBERS = Array.from({ length: 14 }, (_, i) => ({
+  x: (i * 37 + 9) % 97,
+  size: 3 + (i % 3),
+  duration: 1.4 + ((i * 7) % 9) / 10,
+  delay: ((i * 13) % 18) / 10,
+  drift: ((i % 5) - 2) * 4,
+}));
+
+/**
  * ساعة الامتحان في مكوّن مستقل: التحديث كل ثانية يُعيد رسم هذا المكوّن الصغير
- * فقط، لا صفحة الامتحان كلها. (سابقًا: setState كل 250ms في الصفحة الأم.)
+ * فقط، لا صفحة الامتحان كلها. تظهر كشريط عائم ثابت لا يختفي مع السكرول.
  */
 const ExamClock = memo(function ExamClock({
   deadline,
   enabled,
+  totalMs,
 }: {
   deadline: number;
   enabled: boolean;
+  totalMs?: number | null;
 }) {
+  const { t } = useLang();
   const [remainingMs, setRemainingMs] = useState(() => Math.max(0, deadline - Date.now()));
 
   useEffect(() => {
@@ -420,10 +435,49 @@ const ExamClock = memo(function ExamClock({
     return () => window.clearInterval(timer);
   }, [deadline, enabled]);
 
+  const total = totalMs && totalMs > 0 ? totalMs : null;
+  const ratio = total ? Math.max(0, Math.min(1, remainingMs / total)) : null;
+  const critical = remainingMs <= 60_000;
+  const warning = !critical && remainingMs <= 5 * 60_000;
+  const tone = critical ? 'exam-timer--critical' : warning ? 'exam-timer--warning' : '';
+
   return (
-    <span className={`font-bold tabular-nums ${remainingMs <= 60_000 ? 'animate-pulse text-fire-400' : 'text-gray-200'}`}>
-      ⏱️ {formatExamClock(remainingMs)}
-    </span>
+    <div className={`exam-timer ${tone}`} role="timer" aria-label={t('exam.timeLeft')}>
+      <div className="exam-timer__embers" aria-hidden="true">
+        {TIMER_EMBERS.map((ember, i) => (
+          <span
+            key={i}
+            className="timer-ember"
+            style={
+              {
+                '--x': `${ember.x}%`,
+                '--s': `${ember.size}px`,
+                '--dur': `${ember.duration}s`,
+                '--delay': `${ember.delay}s`,
+                '--drift': `${ember.drift}px`,
+              } as CSSProperties
+            }
+          />
+        ))}
+      </div>
+      <div className="relative z-10 flex items-center gap-3 px-4 py-2.5">
+        <span className="exam-timer__flame" aria-hidden="true">🔥</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-200/70">{t('exam.timeLeft')}</p>
+          <p className={`text-2xl font-black leading-none tabular-nums ${critical ? 'text-fire-300' : 'text-white'}`}>
+            {formatExamClock(remainingMs)}
+          </p>
+        </div>
+        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-bold text-gray-300">
+          {t('exam.timeLeftHint')}
+        </span>
+      </div>
+      {ratio !== null && (
+        <div className="relative z-10 h-1.5 w-full overflow-hidden bg-black/50" aria-hidden="true">
+          <div className="exam-timer__progress" style={{ width: `${ratio * 100}%` }} />
+        </div>
+      )}
+    </div>
   );
 });
 
@@ -481,7 +535,11 @@ export default function ExamTake() {
           // مسودة موجودة = محاولة جارية (ربما إعادة) بعد إعادة تحميل الصفحة → نستأنفها.
           // أول فتح بلا مسودة = شاشة بداية؛ المؤقّت لا يبدأ إلا بعد ضغط "ابدأ".
           const hasDraft = Object.keys(draft.answers).length + Object.keys(draft.essayAnswers).length > 0;
-          setAttemptInProgress(!d.pendingSubmission && hasDraft);
+          const inProgress = !d.pendingSubmission && hasDraft;
+          // مؤقّت متبقٍ من محاولة سابقة بلا مسودة (لم يُسلَّم أو أُلغي): نمسحه
+          // حتى يبدأ الطالب بوقت كامل بدل أن يُسلَّم الامتحان فور الدخول.
+          if (!inProgress && id) clearExamTimer(id, ownerId);
+          setAttemptInProgress(inProgress);
         }
       })
       .catch((e) => {
@@ -684,7 +742,7 @@ export default function ExamTake() {
   // عدّاد الامتحان المرن: مهلة من timeLimit (دقائق)، تُستأنف من موعدها المحفوظ
   // بعد أي إعادة تحميل، وتُسلّم الإجابات تلقائيًا عند بلوغ الصفر.
   // الحساب هنا للموعد فقط؛ العدّ التنازلي المرئي داخل <ExamClock/>.
-  const { deadline, expiredOnLoad } = useExamDeadline({
+  const { deadline } = useExamDeadline({
     examId: id,
     durationMinutes: data?.exam.timeLimit ?? null,
     active: attemptInProgress && !!data && !result && !pendingReview && !showSavedReview,
@@ -700,7 +758,7 @@ export default function ExamTake() {
   useExamAutoSubmit(
     deadline,
     handleAutoSubmit,
-    attemptInProgress && !!data && !result && !pendingReview && !showSavedReview && !submitting && !loading && !expiredOnLoad,
+    attemptInProgress && !!data && !result && !pendingReview && !showSavedReview && !submitting && !loading,
     submitting // حماية: لا يستدعي auto-submit أثناء الإرسال اليدوي
   );
 
@@ -771,48 +829,6 @@ export default function ExamTake() {
             {t('common.start')}
           </button>
           {questions.length === 0 && <p className="mt-3 text-sm text-gray-400">{t('exam.noQuestions')}</p>}
-          <button onClick={() => navigate('/exams')} className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold">
-            {t('common.back')}
-          </button>
-        </motion.div>
-      </div>
-    );
-  }
-
-  // مهلة محفوظة انتهت أثناء غياب الطالب: لا نسلّم الإجابات صامتاً بمجرد الدخول —
-  // نوضّح السبب ونترك للطالب زر تسليم الإجابات المحفوظة.
-  if (expiredOnLoad && attemptInProgress && !result && !pendingReview) {
-    return (
-      <div className="mx-auto max-w-lg">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="card-fire rounded-3xl p-8 text-center"
-        >
-          <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-amber-500/20 text-4xl">⌛</div>
-          <h1 className="text-2xl font-black">{t('exam.timeExpiredTitle')}</h1>
-          <p className="mt-3 leading-relaxed text-gray-300">{t('exam.timeExpiredDetails')}</p>
-          {error && <div className="mt-4 rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-3 text-sm text-fire-300">{error}</div>}
-          <button
-            onClick={submit}
-            disabled={submitting}
-            className="btn-fire mt-6 w-full rounded-xl px-6 py-3 font-bold text-white disabled:opacity-50"
-          >
-            {submitting ? t('common.loading') : t('exam.submitSaved')}
-          </button>
-          <button
-            onClick={() => {
-              // محاولة جديدة من الصفر: نمسح المهلة المنتهية ثم نعيد تحميل البيانات
-              // حتى يبدأ العدّاد من جديد بدل البقاء عالقاً على شاشة الانتهاء.
-              if (id) clearExamTimer(id, ownerId);
-              setAttemptInProgress(false);
-              setReloadKey((key) => key + 1);
-            }}
-            disabled={submitting}
-            className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold disabled:opacity-50"
-          >
-            {t('exam.startNewAttempt')}
-          </button>
           <button onClick={() => navigate('/exams')} className="btn-ghost-fire mt-3 w-full rounded-xl px-6 py-2.5 font-bold">
             {t('common.back')}
           </button>
@@ -950,7 +966,20 @@ export default function ExamTake() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-3xl space-y-6 pb-32">
+      {/* مؤقّت عائم ثابت: يظل ظاهراً أثناء السكرول ليعرف الطالب الوقت طوال الامتحان */}
+      {deadline !== null && (
+        <div className="fixed inset-x-0 bottom-3 z-30 flex justify-center px-3 print:hidden">
+          <div className="w-full max-w-sm">
+            <ExamClock
+              deadline={deadline}
+              enabled={!!data && !submitting && !loading}
+              totalMs={exam.timeLimit ? exam.timeLimit * 60_000 : null}
+            />
+          </div>
+        </div>
+      )}
+
       {/* تنبيه التسليم التلقائي */}
       {autoSubmitted && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 animate-pulse" role="alert">
@@ -962,9 +991,7 @@ export default function ExamTake() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-black">📋 {lang === 'ar' ? exam.title : exam.titleEn}</h1>
           <div className="flex items-center gap-3 text-sm text-gray-400">
-            {deadline !== null ? (
-              <ExamClock deadline={deadline} enabled={!!data && !submitting && !loading} />
-            ) : exam.timeLimit ? <span>⏱️ {exam.timeLimit} {t('exam.timeLimit')}</span> : null}
+            {exam.timeLimit ? <span>⏱️ {exam.timeLimit} {t('exam.timeLimit')}</span> : null}
             <span>
               {answeredCount}/{questions.length} {t('exam.questionsCount')}
             </span>
