@@ -28,7 +28,7 @@ function roomName(raw) {
 
 // نداء داخلي لغرفة اللعب (Durable Object) بأمر إداري.
 async function pushRoomCommand(env, room, pathname) {
-  const id = env.ROOMS.idFromName(`island-v3-${roomName(room)}`);
+  const id = env.ROOMS.idFromName(`island-v5-${roomName(room)}`);
   return env.ROOMS.get(id).fetch(
     new Request(`https://room.internal${pathname}`, {
       headers: { 'x-room-token': env.GAME_JWT_SECRET },

@@ -1,6 +1,6 @@
 /* DR Code Game — offline-first shell. Every asset is stored once and served
    from Cache Storage on later visits; only API/WebSocket traffic hits the net. */
-const VERSION = 'drgame-v2';
+const VERSION = 'drgame-v3';
 const CORE = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

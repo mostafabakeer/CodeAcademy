@@ -391,28 +391,8 @@ async function answer(env, profile, body) {
       p_choice: choice,
     });
     if (!result) return { ok: false, error: 'server' };
-    // Correct answers charge the ultimate meter inside the Durable Object,
-    // where the player's live state lives.
-    if (result.correct) await grantEnergy(env, profile.id, 8);
     return result;
   } catch {
     return { ok: false, error: 'server' };
-  }
-}
-
-async function grantEnergy(env, pid, amount) {
-  if (!env.ROOMS) return;
-  try {
-    const id = env.ROOMS.idFromName('island-v2-main');
-    await env.ROOMS.get(id).fetch('https://room.internal/internal/energy', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-room-token': env.GAME_JWT_SECRET || '',
-      },
-      body: JSON.stringify({ pid, amount }),
-    });
-  } catch {
-    /* player offline — energy is simply not banked */
   }
 }

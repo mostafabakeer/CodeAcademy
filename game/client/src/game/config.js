@@ -2,7 +2,7 @@
 // عالم دكتور كود — إعدادات اللعبة والبيانات الثابتة
 // ============================================================
 
-export const GAME_VERSION = '0.4.0';
+export const GAME_VERSION = '0.6.0';
 export const STORAGE_KEY = 'drcode_world_profile_v2';
 export const SETTINGS_KEY = 'drcode_world_settings_v2';
 
