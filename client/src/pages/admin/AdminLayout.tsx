@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useLang } from '../../i18n';
 import { lockScroll } from '../../lib/scrollLock';
+import { openGameAdmin } from '../../lib/gameAdmin';
 
 interface AdminLink {
   to: string;
@@ -23,8 +24,19 @@ export default function AdminLayout() {
   const { t } = useLang();
   const { pathname } = useLocation();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isGameOpening, setIsGameOpening] = useState(false);
   const menuPanelRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  const handleOpenGameAdmin = async () => {
+    if (isGameOpening) return;
+    setIsGameOpening(true);
+    try {
+      await openGameAdmin();
+    } finally {
+      setIsGameOpening(false);
+    }
+  };
 
   const groups: AdminGroup[] = [
     {
@@ -212,6 +224,17 @@ export default function AdminLayout() {
                       </div>
                     </div>
                   ))}
+                  <button
+                    type="button"
+                    onClick={handleOpenGameAdmin}
+                    disabled={isGameOpening}
+                    className="flex w-full items-center gap-3 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-4 py-3 text-sm font-black text-cyan-300 transition-all hover:bg-cyan-500/20 disabled:opacity-60"
+                  >
+                    <span className="text-lg" aria-hidden="true">
+                      🎮
+                    </span>
+                    {isGameOpening ? t('admin.gameAdminOpening') : t('admin.gameAdmin')}
+                  </button>
                 </div>
               </motion.div>
             </>
@@ -254,6 +277,16 @@ export default function AdminLayout() {
             </div>
           ))}
         </nav>
+
+        <button
+          type="button"
+          onClick={handleOpenGameAdmin}
+          disabled={isGameOpening}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-4 py-3 text-sm font-black text-cyan-300 transition-all hover:bg-cyan-500/20 disabled:opacity-60"
+        >
+          <span aria-hidden="true">🎮</span>
+          {isGameOpening ? t('admin.gameAdminOpening') : t('admin.gameAdmin')}
+        </button>
       </motion.aside>
 
       <main className="min-w-0 flex-1">

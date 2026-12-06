@@ -229,21 +229,29 @@ export async function apiFetch(request, env, url) {
     if (path === '/equip' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
       const itemId = String(body.itemId || '');
-      const baseWeapons = ['w_saber'];
-      if (!baseWeapons.includes(itemId)) {
+      if (!itemId) return json({ ok: false, error: 'bad_request' }, 400);
+
+      // The starter saber is always owned; everything else must be in the
+      // player's inventory to be equipped.
+      let kind = itemId === 'w_saber' ? 'weapon' : null;
+      if (!kind) {
         const rows = await restJson(
           env,
           `inventory?profile_id=eq.${q(profile.id)}&item_id=eq.${q(itemId)}&select=item_id,items(kind)`,
         );
         const row = rows && rows[0];
         if (!row) return json({ ok: false, error: 'not_owned' }, 400);
-        if (row.items?.kind !== 'weapon') {
-          return json({ ok: false, error: 'weapon_only' }, 400);
-        }
+        kind = row.items?.kind || null;
       }
+      if (kind !== 'weapon' && kind !== 'skin') {
+        return json({ ok: false, error: 'not_equippable' }, 400);
+      }
+
+      const patch =
+        kind === 'weapon' ? { equipped_weapon: itemId } : { equipped_skin: itemId };
       const updated = await restJson(env, `profiles?id=eq.${q(profile.id)}`, {
         method: 'PATCH',
-        body: JSON.stringify({ equipped_weapon: itemId }),
+        body: JSON.stringify(patch),
       });
       return json({ ok: true, profile: publicProfile(updated[0]) });
     }
@@ -289,6 +297,7 @@ function publicProfile(p) {
     deaths: p.deaths,
     streak: p.streak,
     weapon: p.equipped_weapon,
+    skin: p.equipped_skin || null,
     maxHp: p.max_hp,
     speedMul: Number(p.speed_mul) || 1,
     damageReduction: Number(p.damage_reduction) || 0,
@@ -334,6 +343,15 @@ async function pickChest(env, profile, zone) {
 
   const [lesson] = await restJson(env, `lessons?id=eq.${q(item.lesson_id)}&select=code,title_ar`);
 
+  // Short-lived signed ticket: the answer endpoint refuses anything that was
+  // not issued by /chest in the last 30 seconds, so the 15-second timer is
+  // enforced by the server and not only by the client.
+  const ticket = await signToken(
+    { pid: profile.id, q: item.id, p: 'quiz' },
+    env.GAME_JWT_SECRET,
+    30,
+  );
+
   return {
     ok: true,
     zone,
@@ -344,6 +362,7 @@ async function pickChest(env, profile, zone) {
       difficulty: item.difficulty,
       lesson: lesson ? `${lesson.code} · ${lesson.title_ar}` : '',
       coins: COIN_BY_DIFFICULTY[item.difficulty] ?? 15,
+      ticket,
     },
   };
 }
@@ -351,8 +370,16 @@ async function pickChest(env, profile, zone) {
 async function answer(env, profile, body) {
   const questionId = String(body.questionId || '');
   const choice = Number(body.choice);
+  const ticket = String(body.ticket || '');
   if (!questionId || !Number.isInteger(choice) || choice < 0 || choice > 3) {
     return { ok: false, error: 'bad_request' };
+  }
+
+  // The ticket binds this answer to one player + one question and expires
+  // after 30 seconds (issued by /chest). Replaying an old ticket fails.
+  const claim = await verifyToken(ticket, env.GAME_JWT_SECRET);
+  if (!claim || claim.p !== 'quiz' || claim.pid !== profile.id || claim.q !== questionId) {
+    return { ok: false, error: 'expired' };
   }
 
   // One atomic transaction: cooldown check, coin/xp/streak update and the
@@ -364,8 +391,28 @@ async function answer(env, profile, body) {
       p_choice: choice,
     });
     if (!result) return { ok: false, error: 'server' };
+    // Correct answers charge the ultimate meter inside the Durable Object,
+    // where the player's live state lives.
+    if (result.correct) await grantEnergy(env, profile.id, 8);
     return result;
   } catch {
     return { ok: false, error: 'server' };
+  }
+}
+
+async function grantEnergy(env, pid, amount) {
+  if (!env.ROOMS) return;
+  try {
+    const id = env.ROOMS.idFromName('island-v2-main');
+    await env.ROOMS.get(id).fetch('https://room.internal/internal/energy', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-room-token': env.GAME_JWT_SECRET || '',
+      },
+      body: JSON.stringify({ pid, amount }),
+    });
+  } catch {
+    /* player offline — energy is simply not banked */
   }
 }

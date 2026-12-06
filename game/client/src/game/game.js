@@ -1,0 +1,1328 @@
+// قلب اللعبة: الحلقة، الحركة، القتال، الصناديق، الحلبة، الحفظ
+import {
+  BALANCE,
+  REWARDS,
+  WEAPONS,
+  LOCAL_QUESTIONS,
+  CHAT_PHRASES,
+  BOT_NAMES,
+  SPAWN_POINT,
+  STORAGE_KEY,
+  SKIN_TONES,
+  HAIRS,
+  OUTFITS,
+  HATS,
+  TRAILS,
+} from './config.js';
+import { World, createBoxes, ARENA_CENTER } from './world.js';
+import {
+  Camera,
+  drawWorld,
+  drawBoxes,
+  drawPlayer,
+  drawBullets,
+  drawParticles,
+  drawFloating,
+  drawMinimap,
+} from './render.js';
+import { Player, Bullet, ParticleSystem, FloatingTexts, levelFromXp, xpForLevel } from './entities.js';
+import { Input } from './input.js';
+import { UI } from './ui.js';
+import { clamp, angleLerp, rand, randInt, pick, now as realNow } from './utils.js';
+
+const REWARD_TABLE = {
+  easy: { lp: 10, kp: 10, coins: 4, xp: 12 },
+  medium: { lp: 12, kp: 16, coins: 6, xp: 18 },
+  hard: { lp: 15, kp: 25, coins: 10, xp: 28 },
+};
+
+const ZONE_GATES = {
+  safe: { x: 1800, y: 1420 },
+  library: { x: 1240, y: 800 },
+  factory: { x: 2360, y: 800 },
+  wilds: { x: 1800, y: 1520 },
+  arena: { x: 1800, y: 800 },
+};
+
+export class Game {
+  constructor({ canvas, profile, audio, onLeave, onProfile }) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.audio = audio;
+    this.onLeave = onLeave;
+    this.onProfile = onProfile;
+    this.profile = profile;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.vw = 1280;
+    this.vh = 720;
+    this.time = 0;
+    this.pauses = new Set();
+    this.running = false;
+    this.lastFrame = 0;
+    this.raf = 0;
+    this.hudAcc = 0;
+    this.mapAcc = 0;
+    this.saveAcc = 0;
+    this.toastCooldowns = {};
+
+    this.world = new World();
+    this.camera = new Camera();
+    this.particles = new ParticleSystem(360);
+    this.floating = new FloatingTexts(48);
+    this.bullets = Array.from({ length: 80 }, () => new Bullet());
+    this.bulletSeq = 0;
+
+    const today = new Date().toISOString().slice(0, 10);
+    this.player = new Player({
+      id: 'me',
+      name: profile.name || 'طالب',
+      avatar: profile.avatar,
+      lp: profile.lp || 0,
+      kp: 0,
+      bank: profile.bank || 0,
+      coins: profile.coins || 0,
+      xp: profile.xp || 0,
+      kills: profile.kills || 0,
+      deaths: profile.deaths || 0,
+      correct: profile.correct || 0,
+      wrong: profile.wrong || 0,
+      level: levelFromXp(profile.xp || 0),
+      lpToday: profile.lpDay === today ? profile.lpToday || 0 : 0,
+      lpDay: today,
+      protectionUntil: BALANCE.newbieSeconds,
+      lastVictims: profile.lastVictims || {},
+      x: SPAWN_POINT.x,
+      y: SPAWN_POINT.y,
+    });
+    this.player.level = levelFromXp(this.player.xp);
+    this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
+    this.player.boxCooldownUntil = 0;
+
+    this.players = [this.player, ...this.makeBots()];
+    this.selfId = this.player.id;
+    this.boxes = createBoxes();
+    this.recentQuestions = [];
+    this.activeBox = null;
+    this.quizOpen = false;
+
+    this.arena = {
+      active: false,
+      nextAt: 90, // أول حدث بعد 90 ثانية للتجربة، ثم كل 30 دقيقة
+      remaining: 0,
+      duration: BALANCE.arenaDuration,
+      radius: BALANCE.arenaRadiusMax,
+      participants: new Set(),
+      lastTick: 0,
+      lastDamage: 0,
+      winner: null,
+    };
+
+    this.interactTarget = null;
+    this.deathShown = false;
+    this.lastPvpAt = -999;
+
+    this.input = new Input(canvas, {
+      onKey: (k) => {
+        if (k === 'escape') {
+          if (this.ui.el.chat.classList.contains('hidden') === false) this.ui.toggleChat(false);
+          else if (!this.ui.el.panel.classList.contains('hidden')) this.ui.closePanel();
+          else if (!this.ui.el.quiz.classList.contains('hidden')) {
+            /* السؤال إجباري */
+          }
+        }
+        if (k === 'm') {
+          const m = this.audio.toggle();
+          const b = document.getElementById('btn-mute');
+          if (b) b.textContent = m ? '🔇' : '🔊';
+        }
+      },
+    });
+    this.ui = new UI(this);
+
+    this._resize = () => this.resize();
+    window.addEventListener('resize', this._resize);
+    this.resize();
+    this.audio.ensure();
+  }
+
+  makeBots() {
+    const spots = [
+      { x: 620, y: 780 },
+      { x: 920, y: 620 },
+      { x: 2900, y: 800 },
+      { x: 1560, y: 1900 },
+      { x: 2120, y: 1850 },
+    ];
+    return spots.map((s, i) => {
+      const name = BOT_NAMES[i % BOT_NAMES.length] + ' (بوت)';
+      const lvl = randInt(6, 12);
+      const b = new Player({
+        id: `bot${i}`,
+        name,
+        bot: true,
+        x: s.x,
+        y: s.y,
+        avatar: {
+          skin: randInt(0, SKIN_TONES.length - 1),
+          hair: randInt(0, HAIRS.length - 1),
+          outfit: randInt(1, OUTFITS.length - 1),
+          hat: randInt(0, HATS.length - 1),
+          trail: randInt(0, TRAILS.length - 1),
+        },
+        level: lvl,
+        xp: xpForLevel(lvl) + randInt(0, 40),
+        lp: randInt(120, 520),
+        kp: randInt(10, 70),
+        bank: randInt(50, 300),
+        coins: randInt(10, 120),
+        kills: randInt(0, 9),
+        weapon: randInt(0, 2),
+        immunityUntil: 0,
+        noProtection: true,
+      });
+      b.speed = rand(205, 235);
+      b.thinkAt = 0;
+      b.route = [];
+      b.boxTimer = 0;
+      b.boxTarget = null;
+      b.fightTarget = null;
+      b.stuckAt = 0;
+      b.lastPos = { x: b.x, y: b.y };
+      b.chatAt = rand(8, 40);
+      return b;
+    });
+  }
+
+  resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.vw = w;
+    this.vh = h;
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    this.camera.resize(w, h);
+    this._vig = null;
+  }
+
+  // ------------------------------------------------------------
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.lastFrame = performance.now();
+    this.ui.show();
+    this.ui.toast(`أهلًا ${this.player.name} — ابدأ بفتح صناديق الأسئلة`, 'info', 3600);
+    this.camera.x = this.player.x;
+    this.camera.y = this.player.y;
+    this.loop = (t) => {
+      if (!this.running) return;
+      const dt = clamp((t - this.lastFrame) / 1000, 0, 0.05);
+      this.lastFrame = t;
+      if (!this.paused) this.update(dt);
+      this.render();
+      this.updateHud(dt);
+      this.raf = requestAnimationFrame(this.loop);
+    };
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    this.input.dispose();
+    window.removeEventListener('resize', this._resize);
+    this.ui.hide();
+    this.ui.hideQuiz();
+    this.ui.closePanel();
+    this.ui.hideDeath();
+  }
+
+  get paused() {
+    return this.pauses.size > 0;
+  }
+  pauseForQuiz(on) {
+    if (on) this.pauses.add('quiz');
+    else this.pauses.delete('quiz');
+  }
+  pauseForPanel(on) {
+    if (on) this.pauses.add('panel');
+    else this.pauses.delete('panel');
+  }
+
+  // ------------------------------------------------------------
+  update(dt) {
+    this.time += dt;
+    const p = this.player;
+    p.updateCommon(dt, this.time);
+
+    if (p.alive) this.updatePlayerInput(dt);
+    this.updateBots(dt);
+    this.updateBullets(dt);
+    this.particles.update(dt);
+    this.floating.update(dt);
+    this.updateBoxes(dt);
+    this.updateArena(dt);
+    this.updateDeath(dt);
+    this.recomputeInteract();
+
+    // كاميرا
+    const look = 58;
+    this.camera.follow(
+      p.x,
+      p.y,
+      dt,
+      Math.cos(p.aimAngle) * look,
+      Math.sin(p.aimAngle) * look,
+    );
+
+    // حفظ دوري
+    this.saveAcc += dt;
+    if (this.saveAcc > 4) {
+      this.saveAcc = 0;
+      this.saveProfile();
+    }
+  }
+
+  updatePlayerInput(dt) {
+    const p = this.player;
+    const inp = this.input;
+    const mv = inp.moveVector();
+    const spd = BALANCE.walkSpeed * (inp.sprint ? BALANCE.sprintMul : 1);
+    p.vx = mv.x * spd;
+    p.vy = mv.y * spd;
+    if (mv.mag > 0.01) {
+      const res = this.world.move(p.x, p.y, p.radius, p.vx * dt, p.vy * dt);
+      p.x = res.x;
+      p.y = res.y;
+      p.walkPhase += dt * 8;
+      if (p.vx || p.vy) p.angle = Math.atan2(p.vy, p.vx);
+    }
+
+    // التصويب
+    let aim = null;
+    const pointerWorld = this.pointerWorld();
+    if (pointerWorld) {
+      aim = Math.atan2(pointerWorld.y - p.y, pointerWorld.x - p.x);
+    } else {
+      const target = this.nearestEnemy(p, 720);
+      if (target && (inp.isTouch || inp.firing)) {
+        aim = Math.atan2(target.y - p.y, target.x - p.x);
+      } else if (mv.mag > 0.05) {
+        aim = Math.atan2(mv.y, mv.x);
+      }
+    }
+    if (aim != null) {
+      p.aimAngle = angleLerp(p.aimAngle, aim, 1 - Math.pow(0.00001, dt));
+    }
+
+    const w = inp.consumeWeapon();
+    if (w >= 0) this.setWeapon(w);
+    if (inp.consumeInteract()) this.interact();
+    if (inp.firing) this.playerShoot();
+  }
+
+  pointerWorld() {
+    const inp = this.input;
+    if (inp.isTouch) return null;
+    if (!inp.pointer.has) return null;
+    if (performance.now() - inp.pointer.lastMove > 2600) return null;
+    return this.camera.screenToWorld(inp.pointer.x, inp.pointer.y);
+  }
+
+  nearestEnemy(p, range) {
+    const zone = this.world.zoneAt(p.x, p.y);
+    if (zone && zone.kind === 'safe') return null;
+    let best = null;
+    let bd = range * range;
+    for (const o of this.players) {
+      if (o === p || !o.alive) continue;
+      if (this.time < o.immunityUntil) continue;
+      if (o.isProtected(this.time)) continue;
+      const oz = this.world.zoneAt(o.x, o.y);
+      if (oz && oz.kind === 'safe') continue;
+      const d = (o.x - p.x) ** 2 + (o.y - p.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  playerShoot() {
+    const p = this.player;
+    if (!p.alive || this.time < p.cooldownAt) return;
+    const zone = this.world.zoneAt(p.x, p.y);
+    if (zone && zone.kind === 'safe') {
+      this.hint('لا يمكن القتال داخل الساحة الآمنة 🛡', 3000);
+      return;
+    }
+    if (p.isProtected(this.time)) {
+      p.dropProtection();
+      this.ui.toast('انتهت حمايتك لأنك بدأت القتال', 'warn');
+    }
+    this.fireWeapon(p, p.aimAngle, false);
+  }
+
+  fireWeapon(owner, angle, isBot) {
+    const weapon = WEAPONS[owner.weapon] || WEAPONS[0];
+    owner.cooldownAt = this.time + weapon.cooldown;
+    owner.lastPvpAt = this.time;
+    this.audio.shoot(weapon.id);
+    for (let i = 0; i < weapon.pellets; i++) {
+      const a = angle + rand(-weapon.spread, weapon.spread);
+      const b = this.spawnBullet(owner, weapon, a);
+      if (b) {
+        b.damage = weapon.damage * (isBot ? 0.9 : 1);
+        owner.vx -= Math.cos(a) * 6;
+        owner.vy -= Math.sin(a) * 6;
+      }
+    }
+    if (!isBot) this.camera.addShake(weapon.id === 'rail' ? 0.28 : 0.1);
+    this.particles.burst(
+      owner.x + Math.cos(angle) * 30,
+      owner.y + Math.sin(angle) * 30,
+      3,
+      { color: weapon.color, speed: 90, life: 0.18, size: 2.5, angle },
+    );
+  }
+
+  spawnBullet(owner, weapon, angle) {
+    const b = this.bullets.find((x) => !x.active);
+    if (!b) return null;
+    b.reset();
+    b.id = ++this.bulletSeq;
+    b.owner = owner.isBot === undefined ? owner.id : owner.id;
+    b.ownerIsBot = !!owner.bot;
+    b.x = owner.x + Math.cos(angle) * (owner.radius + 14);
+    b.y = owner.y + Math.sin(angle) * (owner.radius + 14);
+    b.px = b.x;
+    b.py = b.y;
+    b.vx = Math.cos(angle) * weapon.speed;
+    b.vy = Math.sin(angle) * weapon.speed;
+    b.life = weapon.range / weapon.speed;
+    b.maxLife = b.life;
+    b.damage = weapon.damage;
+    b.radius = weapon.radius;
+    b.color = weapon.color;
+    b.knock = weapon.knock;
+    b.active = true;
+    b.hitIds = new Set();
+    return b;
+  }
+
+  updateBullets(dt) {
+    for (const b of this.bullets) {
+      if (!b.active) continue;
+      b.px = b.x;
+      b.py = b.y;
+      const steps = Math.max(1, Math.ceil((Math.hypot(b.vx, b.vy) * dt) / 18));
+      const sx = (b.vx * dt) / steps;
+      const sy = (b.vy * dt) / steps;
+      let dead = false;
+      for (let s = 0; s < steps && !dead; s++) {
+        b.x += sx;
+        b.y += sy;
+        // جدران
+        for (const w of this.world.walls) {
+          if (
+            b.x > w.x - b.radius &&
+            b.x < w.x + w.w + b.radius &&
+            b.y > w.y - b.radius &&
+            b.y < w.y + w.h + b.radius
+          ) {
+            this.particles.burst(b.x, b.y, 4, { color: b.color, speed: 90, life: 0.2, size: 2.2 });
+            dead = true;
+            break;
+          }
+        }
+        if (dead) break;
+        for (const o of this.players) {
+          if (!o.alive || o.id === b.owner || b.hitIds.has(o.id)) continue;
+          const rr = o.radius + b.radius;
+          if ((o.x - b.x) ** 2 + (o.y - b.y) ** 2 < rr * rr) {
+            b.hitIds.add(o.id);
+            const hit = this.hitPlayer(o, b, b.owner, b.ownerIsBot);
+            if (hit) {
+              dead = true;
+              break;
+            }
+          }
+        }
+      }
+      b.life -= dt;
+      if (b.life <= 0) dead = true;
+      if (dead) b.active = false;
+    }
+  }
+
+  hitPlayer(victim, bullet, attackerId, attackerIsBot) {
+    const zone = this.world.zoneAt(victim.x, victim.y);
+    if (zone && zone.kind === 'safe') return false;
+    if (!victim.canBeHit(this.time)) {
+      this.particles.burst(bullet.x, bullet.y, 4, { color: '#e2e8f0', speed: 60, life: 0.2 });
+      return false;
+    }
+    if (victim.isProtected(this.time)) {
+      this.particles.burst(bullet.x, bullet.y, 6, { color: '#22d3ee', speed: 90, life: 0.25 });
+      this.floating.add(victim.x, victim.y - 40, 'محمي', '#22d3ee', 13);
+      return false;
+    }
+    const attacker = this.players.find((p) => p.id === attackerId);
+    victim.hp -= bullet.damage;
+    victim.lastHitAt = this.time;
+    victim.lastPvpAt = this.time;
+    if (attacker) attacker.lastPvpAt = this.time;
+    this.floating.add(victim.x, victim.y - 38, '-' + Math.round(bullet.damage), '#fca5a5', 15);
+    this.particles.burst(bullet.x, bullet.y, 8, {
+      color: bullet.color,
+      speed: 150,
+      life: 0.3,
+      size: 3,
+    });
+    this.audio.hit();
+    if (victim === this.player) {
+      this.ui.flash('rgba(225,29,49,0.4)');
+      this.camera.addShake(0.32);
+      this.audio.hurt();
+      setTimeout(() => this.ui.flash('rgba(0,0,0,0)'), 90);
+    }
+    if (victim.hp <= 0) {
+      this.killPlayer(victim, attacker);
+    }
+    return true;
+  }
+
+  killPlayer(victim, killer) {
+    const stolen = victim.kp;
+    victim.kp = 0;
+    victim.hp = 0;
+    victim.alive = false;
+    victim.deaths++;
+    victim.respawnAt = this.time + (victim.bot ? 4 : BALANCE.respawnSeconds);
+    victim.vx = victim.vy = 0;
+    this.particles.burst(victim.x, victim.y, 26, {
+      color: '#ef4444',
+      speed: 240,
+      life: 0.7,
+      size: 4,
+    });
+    this.audio.death();
+
+    let reward = 0;
+    let note = '';
+    if (killer && killer !== victim) {
+      killer.kills++;
+      const last = victim.lastVictims[killer.id];
+      if (last != null && this.time - last < BALANCE.victimCooldown) {
+        reward = 0;
+        note = 'نفس الضحية خلال 3 دقائق';
+      } else {
+        reward = stolen;
+        victim.lastVictims[killer.id] = this.time;
+      }
+      killer.kp += reward;
+      if (reward > 0) {
+        this.floating.add(killer.x, killer.y - 48, `+${reward} KP`, '#fbbf24', 18);
+      }
+      if (killer === this.player) {
+        this.ui.toast(
+          reward > 0
+            ? `قتلت ${victim.name} — سرقت ${reward} KP!`
+            : `قتلت ${victim.name} — ${note || 'لا نقاط محمولة'}`,
+          reward > 0 ? 'ok' : 'info',
+        );
+        this.camera.addShake(0.2);
+      }
+      if (victim === this.player) {
+        this.ui.flash('rgba(225,29,49,0.55)');
+        this.ui.showDeath(
+          `<div class="death-title">تم القضاء عليك</div>
+           <div class="death-by">بواسطة <b>${escapeHtml(killer.name)}</b></div>
+           <div class="death-loss">-${stolen} KP</div>
+           <div class="death-safe">بنكك آمن: <b>${this.player.bank}</b> KP · اللبس محفوظ</div>`,
+        );
+        this.deathShown = true;
+        this.audio.hurt();
+      }
+    } else {
+      if (victim === this.player) {
+        this.ui.showDeath(
+          `<div class="death-title">تم القضاء عليك</div>
+           <div class="death-by">البيئة الرقمية</div>
+           <div class="death-loss">-${stolen} KP</div>`,
+        );
+        this.deathShown = true;
+      }
+    }
+    this.ui.killfeed(killer ? killer.name : 'الحلبة', victim.name, reward);
+    this.player.lastPvpAt = this.time;
+    this.saveProfile();
+  }
+
+  respawnNow() {
+    const p = this.player;
+    p.respawn(this.time);
+    p.noProtection = false;
+    p.protectionUntil = 0;
+    this.ui.hideDeath();
+    this.deathShown = false;
+    this.ui.toast('عدت للحياة — 3 ثواني مناعة', 'ok');
+    this.camera.x = p.x;
+    this.camera.y = p.y;
+  }
+
+  updateDeath(dt) {
+    const p = this.player;
+    if (!p.alive && this.deathShown) {
+      this.ui.updateDeathTimer(p.respawnAt - this.time);
+    }
+    if (p.alive && this.deathShown) {
+      this.ui.hideDeath();
+      this.deathShown = false;
+    }
+  }
+
+  // ------------------------------------------------------------
+  updateBots(dt) {
+    for (const b of this.players) {
+      if (!b.bot) continue;
+      b.updateCommon(dt, this.time);
+      if (!b.alive) continue;
+      if (b.hp < 40 && this.time - b.lastHitAt > 5) {
+        // ينصح لاحقًا
+      }
+      if (this.time > b.thinkAt) {
+        b.thinkAt = this.time + rand(1.2, 2.2);
+        this.botThink(b);
+      }
+      this.botMove(b, dt);
+      this.botShoot(b);
+      this.botFarm(b, dt);
+      if (this.time > b.chatAt) {
+        b.chatAt = this.time + rand(22, 55);
+        if (Math.random() < 0.5) b.say(pick(CHAT_PHRASES), this.time, '#f59e0b');
+      }
+    }
+  }
+
+  botThink(b) {
+    b.fightTarget = null;
+    // أثناء الحلبة: الكل يتجه للحلبة
+    if (this.arena.active && this.world.zoneAt(b.x, b.y)?.id !== 'arena') {
+      this.botRouteTo(b, 'arena', ARENA_CENTER.x + rand(-90, 90), ARENA_CENTER.y + rand(-90, 90));
+      b.mode = 'arena';
+      return;
+    }
+    if (this.arena.active) {
+      b.mode = 'arena';
+      const foe = this.nearestEnemy(b, 620);
+      if (foe) {
+        b.fightTarget = foe;
+        b.route = [];
+      } else if (!b.route || !b.route.length) {
+        b.route = [
+          {
+            x: ARENA_CENTER.x + rand(-110, 110),
+            y: ARENA_CENTER.y + rand(-110, 110),
+          },
+        ];
+      }
+      return;
+    }
+    // البنك لو معاه نقاط كتير
+    if (b.kp >= 90) {
+      this.botRouteTo(b, 'safe', 1800 + rand(-50, 50), 1120);
+      b.mode = 'bank';
+      return;
+    }
+    // قتال ما دام خارج الساحة الآمنة
+    const zone = this.world.zoneAt(b.x, b.y);
+    if (!zone || zone.kind !== 'safe') {
+      const foe = this.nearestEnemy(b, 460);
+      if (foe) {
+        b.mode = 'fight';
+        b.fightTarget = foe;
+        return;
+      }
+    }
+    // مزرعة صناديق
+    const box = this.nearestBox(b);
+    if (box) {
+      b.mode = 'farm';
+      b.boxTarget = box;
+      b.route = [{ x: box.x + rand(-20, 20), y: box.y + 38 + rand(-8, 8) }];
+      return;
+    }
+    b.mode = 'wander';
+    if (!b.route.length) {
+      const z = this.world.zones[randInt(0, this.world.zones.length - 1)];
+      const tx = z.shape === 'circle' ? z.x + rand(-z.r * 0.6, z.r * 0.6) : z.x + rand(60, z.w - 60);
+      const ty = z.shape === 'circle' ? z.y + rand(-z.r * 0.6, z.r * 0.6) : z.y + rand(60, z.h - 60);
+      this.botRouteTo(b, z.id, tx, ty);
+    }
+  }
+
+  botRouteTo(b, zoneId, tx, ty) {
+    const cur = this.world.zoneAt(b.x, b.y)?.id || 'safe';
+    const route = [];
+    if (cur !== zoneId) {
+      const g1 = ZONE_GATES[cur];
+      if (g1) route.push({ ...g1 });
+      const g2 = ZONE_GATES[zoneId];
+      if (g2) route.push({ x: g2.x, y: g2.y });
+    }
+    route.push({ x: tx, y: ty });
+    b.route = route;
+  }
+
+  botMove(b, dt) {
+    if (b.mode === 'fight' && b.fightTarget && b.fightTarget.alive) {
+      const t = b.fightTarget;
+      const d = Math.hypot(t.x - b.x, t.y - b.y);
+      if (d < 300) {
+        b.vx = 0;
+        b.vy = 0;
+        return;
+      }
+      b.route = [{ x: t.x, y: t.y }];
+    }
+    if (!b.route || !b.route.length) {
+      b.vx = b.vy = 0;
+      return;
+    }
+    const target = b.route[0];
+    const dx = target.x - b.x;
+    const dy = target.y - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 36) {
+      b.route.shift();
+      if (!b.route.length) {
+        b.vx = b.vy = 0;
+      }
+      return;
+    }
+    const spd = b.speed || 220;
+    b.vx = (dx / d) * spd;
+    b.vy = (dy / d) * spd;
+    const res = this.world.move(b.x, b.y, b.radius, b.vx * dt, b.vy * dt);
+    // كشف التعليق
+    if (this.time - b.stuckAt > 1.4) {
+      const moved = Math.hypot(b.x - b.lastPos.x, b.y - b.lastPos.y);
+      if (moved < 8 && b.route.length) {
+        b.route = [];
+        b.thinkAt = 0;
+      }
+      b.stuckAt = this.time;
+      b.lastPos = { x: b.x, y: b.y };
+    }
+    b.x = res.x;
+    b.y = res.y;
+    b.walkPhase += dt * 7;
+    if (b.vx || b.vy) b.angle = Math.atan2(b.vy, b.vx);
+    if (!b.fightTarget) b.aimAngle = angleLerp(b.aimAngle, b.angle, 1 - Math.pow(0.01, dt));
+  }
+
+  botShoot(b) {
+    if (!b.fightTarget || !b.fightTarget.alive) return;
+    const t = b.fightTarget;
+    const zone = this.world.zoneAt(b.x, b.y);
+    if (zone && zone.kind === 'safe') return;
+    if (t.isProtected(this.time) || this.time < t.immunityUntil) return;
+    const d = Math.hypot(t.x - b.x, t.y - b.y);
+    if (d > 520) return;
+    // لا تطلق خارج الحلبة أثناء الحدث
+    if (this.arena.active && this.world.zoneAt(b.x, b.y)?.id !== 'arena') return;
+    b.aimAngle = angleLerp(
+      b.aimAngle,
+      Math.atan2(t.y - b.y, t.x - b.x) + rand(-0.06, 0.06),
+      1 - Math.pow(0.0001, 0.05),
+    );
+    if (this.time < b.cooldownAt) return;
+    this.fireWeapon(b, b.aimAngle, true);
+  }
+
+  botFarm(b, dt) {
+    if (b.mode === 'bank') {
+      if (Math.hypot(b.x - 1800, b.y - 1110) < 90) {
+        b.bank += b.kp;
+        if (b.kp > 0) {
+          this.floating.add(b.x, b.y - 40, `أودع ${b.kp}`, '#22d3ee', 13);
+        }
+        b.kp = 0;
+        b.thinkAt = this.time + rand(2, 4);
+      }
+      return;
+    }
+    if (b.mode !== 'farm' || !b.boxTarget || !b.boxTarget.active) {
+      b.boxTimer = 0;
+      return;
+    }
+    const d = Math.hypot(b.boxTarget.x - b.x, b.boxTarget.y - b.y);
+    if (d > 70) {
+      b.boxTimer = 0;
+      return;
+    }
+    b.boxTimer += dt;
+    if (b.boxTimer < 1.1) return;
+    b.boxTimer = 0;
+    const box = b.boxTarget;
+    const success = Math.random() < 0.74;
+    box.active = false;
+    box.respawnAt = this.time + BALANCE.boxRespawn;
+    this.particles.burst(box.x, box.y, success ? 12 : 5, {
+      color: success ? '#10b981' : '#ef4444',
+      speed: 120,
+      life: 0.4,
+    });
+    if (success) {
+      const r = REWARD_TABLE[box.difficulty] || REWARD_TABLE.easy;
+      b.kp += r.kp;
+      b.lp += r.lp;
+      b.addXp(r.xp);
+      b.level = b.levelNow;
+      this.floating.add(box.x, box.y - 30, `+${r.kp} KP`, '#10b981', 13);
+    }
+    b.boxTarget = null;
+    b.thinkAt = 0;
+    b.route = [];
+  }
+
+  nearestBox(p) {
+    let best = null;
+    let bd = 420 * 420;
+    for (const b of this.boxes) {
+      if (!b.active) continue;
+      const d = (b.x - p.x) ** 2 + (b.y - p.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------
+  updateBoxes(dt) {
+    for (const b of this.boxes) {
+      if (!b.active && this.time >= b.respawnAt) {
+        b.active = true;
+        this.particles.burst(b.x, b.y, 8, { color: '#38bdf8', speed: 70, life: 0.4 });
+      }
+    }
+  }
+
+  recomputeInteract() {
+    const p = this.player;
+    if (!p.alive) {
+      this.interactTarget = null;
+      return;
+    }
+    let best = null;
+    let bd = Infinity;
+    const act = this.world.nearestInteractive(p.x, p.y);
+    if (act) {
+      const d = Math.hypot(act.x - p.x, act.y - p.y);
+      best = { kind: 'act', act, label: act.label, d };
+      bd = d;
+    }
+    for (const b of this.boxes) {
+      if (this.time < p.boxCooldownUntil) break;
+      if (!b.active) continue;
+      const d = Math.hypot(b.x - p.x, b.y - p.y);
+      if (d < BALANCE.interactRange && d < bd) {
+        bd = d;
+        best = { kind: 'box', box: b, label: 'افتح صندوق السؤال', d };
+      }
+    }
+    this.interactTarget = best;
+  }
+
+  interact() {
+    const t = this.interactTarget;
+    if (!t) {
+      this.hint('اقترب من صندوق أو البنك', 1800);
+      return;
+    }
+    if (t.kind === 'act') {
+      if (t.act.kind === 'bank') this.tryBank(true);
+      else if (t.act.kind === 'shop') this.openShop();
+      else if (t.act.kind === 'board') this.openLeaderboard();
+      return;
+    }
+    if (t.kind === 'box') this.openBox(t.box);
+  }
+
+  openBox(box) {
+    if (!box.active) return;
+    const q = this.pickQuestion(box.difficulty);
+    if (!q) {
+      this.hint('لا توجد أسئلة متاحة الآن', 2000);
+      return;
+    }
+    this.activeBox = box;
+    this.currentQuestion = q;
+    this.audio.open();
+    this.particles.burst(box.x, box.y, 12, { color: '#38bdf8', speed: 100, life: 0.4 });
+    const seconds = q.difficulty === 'hard' ? 12 : 15;
+    this.ui.showQuiz(
+      q,
+      seconds,
+      (choice) => this.answerQuestion(choice),
+      () => this.answerQuestion(-1),
+    );
+  }
+
+  pickQuestion(difficulty) {
+    let pool = LOCAL_QUESTIONS.filter((q) => {
+      if (difficulty === 'hard') return q.difficulty === 'hard';
+      if (difficulty === 'medium') return q.difficulty !== 'easy';
+      return q.difficulty !== 'hard';
+    });
+    pool = pool.filter((q) => !this.recentQuestions.includes(q.id));
+    if (!pool.length) pool = LOCAL_QUESTIONS.filter((q) => !this.recentQuestions.includes(q.id));
+    if (!pool.length) pool = LOCAL_QUESTIONS;
+    const q = pick(pool);
+    this.recentQuestions.push(q.id);
+    if (this.recentQuestions.length > 12) this.recentQuestions.shift();
+    return q;
+  }
+
+  answerQuestion(choice) {
+    const box = this.activeBox;
+    if (!box) return;
+    const question = this.currentQuestion;
+    if (!question) return;
+    const correct = choice === question.correct;
+    const p = this.player;
+    if (correct) {
+      const base = REWARD_TABLE[box.difficulty] || REWARD_TABLE.easy;
+      const lp = p.addLp(base.lp, BALANCE.dailyLpCap, new Date().toISOString().slice(0, 10));
+      p.kp += base.kp;
+      p.coins += base.coins;
+      p.correct++;
+      p.streak++;
+      let bonus = 0;
+      if (p.streak % REWARDS.streakEvery === 0) {
+        bonus = REWARDS.streakBonusKp;
+        p.kp += bonus;
+      }
+      const leveled = p.addXp(base.xp + (box.difficulty === 'hard' ? REWARDS.hardBonus.xp : 0));
+      p.level = p.levelNow;
+      if (leveled) {
+        this.audio.levelUp();
+        p.hp = p.maxHp;
+        this.ui.toast(`🎉 وصلت للمستوى ${p.level}!`, 'ok', 3000);
+        this.particles.burst(p.x, p.y, 30, { color: '#fbbf24', speed: 200, life: 0.9, size: 4 });
+      }
+      box.active = false;
+      box.respawnAt = this.time + BALANCE.boxRespawn;
+      this.audio.correct();
+      this.particles.burst(box.x, box.y, 24, { color: '#10b981', speed: 190, life: 0.7, size: 4 });
+      this.floating.add(box.x, box.y - 40, `+${base.kp} KP`, '#10b981', 17);
+      this.floating.add(box.x, box.y - 64, `+${base.coins} 🪙`, '#fbbf24', 14);
+      p.boxCooldownUntil = this.time + 1;
+      const rewardText = `+${lp} LP · +${base.kp + bonus} KP · +${base.coins} 🪙 · +${base.xp} XP${
+        bonus ? ` · مكافأة سلسلة +${bonus} KP` : ''
+      }${lp < base.lp ? ' · وصلت سقف LP اليومي' : ''}`;
+      this.ui.quizResult(true, {
+        rewardText,
+        note:
+          lp < base.lp
+            ? 'وصلت سقف LP اليومي — كمّل KP للتنافس.'
+            : 'LP محفوظة للدرجات، وKP محمّلة وقابلة للسرقة.',
+      });
+    } else {
+      p.wrong++;
+      p.streak = 0;
+      p.boxCooldownUntil = this.time + BALANCE.wrongCooldown;
+      this.audio.wrong();
+      this.floating.add(p.x, p.y - 40, 'خطأ!', '#ef4444', 16);
+      this.ui.quizResult(false, {
+        correctText: question.options[question.correct],
+        note: `الصندوق مقفول ${BALANCE.wrongCooldown} ثواني. الإجابة الصح كانت: ${
+          question.options[question.correct]
+        }`,
+      });
+    }
+    this.saveProfile();
+  }
+
+  // ------------------------------------------------------------
+  updateArena(dt) {
+    const ev = this.arena;
+    if (!ev.active) {
+      if (this.time >= ev.nextAt) this.startArena();
+      return;
+    }
+    ev.remaining -= dt;
+    const elapsed = ev.duration - ev.remaining;
+    const prog = clamp((elapsed - 12) / (ev.duration - 12), 0, 1);
+    ev.radius = BALANCE.arenaRadiusMax - (BALANCE.arenaRadiusMax - BALANCE.arenaRadiusMin) * prog;
+
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const z = this.world.zoneAt(p.x, p.y);
+      if (z?.id === 'arena') {
+        ev.participants.add(p.id);
+        const d = Math.hypot(p.x - ARENA_CENTER.x, p.y - ARENA_CENTER.y);
+        if (d > ev.radius && this.time - ev.lastTick > 0.55) {
+          if (p === this.player && !p.isProtected(this.time)) {
+            this.ui.flash('rgba(239,68,68,0.22)');
+          }
+          p.hp -= 7;
+          p.lastHitAt = this.time;
+          p.lastPvpAt = this.time;
+          this.particles.burst(p.x, p.y, 5, { color: '#ef4444', speed: 70, life: 0.3 });
+          if (p.hp <= 0) {
+            this.killPlayer(p, null);
+          }
+        }
+      }
+    }
+    if (this.time - ev.lastTick > 0.55) ev.lastTick = this.time;
+
+    const aliveIn = this.players.filter(
+      (p) => p.alive && this.world.zoneAt(p.x, p.y)?.id === 'arena',
+    );
+    if (
+      ev.remaining <= 0 ||
+      (elapsed > 20 && ev.participants.size >= 2 && aliveIn.length <= 1)
+    ) {
+      this.endArena(aliveIn);
+    }
+  }
+
+  startArena() {
+    const ev = this.arena;
+    if (ev.active) return;
+    ev.active = true;
+    ev.remaining = ev.duration;
+    ev.radius = BALANCE.arenaRadiusMax;
+    ev.participants.clear();
+    ev.lastTick = this.time;
+    this.audio.arena();
+    this.ui.arenaBanner('🔥 حلبة المعرفة بدأت!', 'الدايرة هتقفل تدريجيًا — آخر واحد يصمد');
+    this.ui.toast('اتجه للحلبة شمال الخريطة قبل ما الدايرة تقفل!', 'warn', 4200);
+    for (const b of this.players) {
+      if (b.bot) {
+        b.thinkAt = 0;
+      }
+    }
+  }
+
+  endArena(aliveIn) {
+    const ev = this.arena;
+    ev.active = false;
+    ev.nextAt = this.time + BALANCE.arenaInterval;
+    ev.radius = BALANCE.arenaRadiusMax;
+    const winner = aliveIn[0];
+    if (winner) {
+      this.audio.levelUp();
+      this.ui.arenaBanner(`🏆 الفائز: ${winner.name}`, 'حصل على مكافأة الحلبة');
+      this.ui.killfeed('🏆 الحلبة', winner.name, 0, '#fbbf24');
+      if (winner === this.player) {
+        const kp = REWARDS.arenaWinKp;
+        winner.kp += kp;
+        winner.coins += REWARDS.arenaWinCoins;
+        winner.addXp(REWARDS.arenaWinXp);
+        winner.level = winner.levelNow;
+        winner.kills++;
+        this.ui.toast(
+          `🏆 فزت بالحلبة! +${kp} KP و ${REWARDS.arenaWinCoins} 🪙`,
+          'ok',
+          5000,
+        );
+        this.particles.burst(winner.x, winner.y, 40, {
+          color: '#fbbf24',
+          speed: 260,
+          life: 1,
+          size: 5,
+        });
+      }
+    } else {
+      this.ui.arenaBanner('انتهت الحلبة', 'مفيش فائز هذه المرة');
+    }
+    ev.participants.clear();
+    this.saveProfile();
+  }
+
+  // ------------------------------------------------------------
+  setWeapon(i) {
+    const w = clamp(i, 0, WEAPONS.length - 1);
+    if (this.player.weapon === w) return;
+    this.player.weapon = w;
+    this.audio.ui();
+    this.ui.updateWeapons();
+    this.floating.add(this.player.x, this.player.y - 46, WEAPONS[w].name, WEAPONS[w].color, 13);
+  }
+
+  say(text) {
+    this.player.say(text, this.time, '#22d3ee');
+    // رد بوت قريب أحيانًا
+    const bot = this.players.find(
+      (b) => b.bot && b.alive && Math.hypot(b.x - this.player.x, b.y - this.player.y) < 500,
+    );
+    if (bot && Math.random() < 0.5) {
+      setTimeout(() => {
+        if (this.running && bot.alive) bot.say(pick(CHAT_PHRASES), this.time, '#f59e0b');
+      }, 1200);
+    }
+  }
+
+  tryBank(fromButton) {
+    const p = this.player;
+    const near = Math.hypot(p.x - 1800, p.y - 1110) < 120;
+    if (!near && fromButton) {
+      this.hint('اقترب من البنك في الساحة الآمنة 🏦', 2600);
+      return;
+    }
+    if (!near) return;
+    if (p.kp <= 0) {
+      this.hint('مفيش نقاط محمولة للإيداع', 2200);
+      return;
+    }
+    const amount = p.kp;
+    p.kp = 0;
+    p.bank += amount;
+    p.bankFlash = 1;
+    this.audio.bank();
+    this.particles.burst(p.x, p.y, 20, { color: '#22d3ee', speed: 150, life: 0.8, size: 4 });
+    this.floating.add(p.x, p.y - 50, `أودعت ${amount} KP`, '#22d3ee', 17);
+    this.ui.toast(`✅ أودعت ${amount} KP — رصيد البنك: ${p.bank}`, 'ok', 3200);
+    this.saveProfile();
+  }
+
+  requestExit() {
+    const since = this.time - this.player.lastPvpAt;
+    if (this.player.alive && since < BALANCE.combatLock) {
+      this.hint(`لا يمكن الخروج أثناء القتال — ${Math.ceil(BALANCE.combatLock - since)}ث`, 2400);
+      return;
+    }
+    const banked = this.player.kp;
+    this.player.kp = 0;
+    this.player.bank += banked;
+    if (banked > 0) this.audio.bank();
+    this.saveProfile();
+    this.ui.renderExit({
+      banked,
+      lp: this.player.lp,
+      bank: this.player.bank,
+      kills: this.player.kills,
+      level: this.player.level,
+    });
+  }
+
+  leaveWorld() {
+    this.saveProfile();
+    this.ui.closePanel();
+    const snap = this.snapshot();
+    this.stop();
+    if (this.onLeave) this.onLeave(snap);
+  }
+
+  saveProfile() {
+    const snap = this.snapshot();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
+    } catch {
+      /* ignore */
+    }
+    if (this.onProfile) this.onProfile(snap);
+  }
+
+  snapshot() {
+    const p = this.player;
+    return {
+      name: p.name,
+      avatar: { ...p.avatar },
+      lp: Math.round(p.lp),
+      bank: Math.round(p.bank),
+      coins: Math.round(p.coins),
+      xp: Math.round(p.xp),
+      kills: p.kills,
+      deaths: p.deaths,
+      correct: p.correct,
+      wrong: p.wrong,
+      lpToday: Math.round(p.lpToday),
+      lpDay: p.lpDay,
+      lastVictims: p.lastVictims,
+      weapon: p.weapon,
+    };
+  }
+
+  openShop() {
+    this.ui.renderShop();
+  }
+
+  openLeaderboard() {
+    const rows = this.players
+      .map((p) => ({
+        name: p.name,
+        lp: Math.round(p.lp),
+        kp: Math.round(p.kp + p.bank),
+        level: p.level,
+        bot: p.bot,
+        self: p === this.player,
+      }))
+      .sort((a, b) => b.lp - a.lp);
+    this.ui.renderLeaderboard(rows);
+  }
+
+  openCustomize() {
+    this.ui.renderCustomize();
+  }
+
+  openHelp() {
+    this.ui.renderHelp();
+  }
+
+  debugStartArena() {
+    this.startArena();
+    this.ui.closePanel();
+  }
+
+  debugAddKp() {
+    this.player.kp += 100;
+    this.floating.add(this.player.x, this.player.y - 46, '+100 KP', '#fbbf24', 18);
+    this.ui.toast('أضفت 100 KP تجريبية', 'info');
+    this.ui.closePanel();
+  }
+
+  hint(msg, ms = 2000) {
+    const key = msg;
+    const last = this.toastCooldowns[key] || 0;
+    if (realNow() - last < 1.4) return;
+    this.toastCooldowns[key] = realNow();
+    this.ui.toast(msg, 'warn', ms);
+  }
+
+  // ------------------------------------------------------------
+  updateHud(dt) {
+    this.hudAcc += dt;
+    if (this.hudAcc < 0.1) return;
+    this.hudAcc = 0;
+    const p = this.player;
+    const base = xpForLevel(p.level);
+    const next = xpForLevel(p.level + 1);
+    const zone = this.world.zoneAt(p.x, p.y);
+    this.ui.setHUD({
+      player: p,
+      xpBase: base,
+      xpNeed: Math.max(1, next - base),
+      zone,
+      online: this.players.length,
+      time: performance.now() / 1000,
+      arena: {
+        active: this.arena.active,
+        remaining: Math.max(0, this.arena.remaining),
+        nextIn: Math.max(0, this.arena.nextAt - this.time),
+      },
+      interact: this.interactTarget
+        ? { label: this.interactTarget.label, kind: this.interactTarget.kind }
+        : null,
+      netLabel: 'نسخة تجريبية — بوتات اختبار + لعب محلي',
+    });
+    this.ui.setLowHp(p.alive && p.hp / p.maxHp < 0.3);
+    this.mapAcc += 0.1;
+    if (this.mapAcc >= 0.25) {
+      this.mapAcc = 0;
+      drawMinimap(this.ui.el.minimap, this.world, {
+        boxes: this.boxes,
+        players: this.players,
+        selfId: this.selfId,
+        arena: this.arena,
+      });
+    }
+  }
+
+  // ------------------------------------------------------------
+  render() {
+    const ctx = this.ctx;
+    const dpr = this.dpr;
+    const cam = this.camera;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#04060d';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.save();
+    ctx.translate(this.vw / 2 + cam.shakeX, this.vh / 2 + cam.shakeY);
+    ctx.scale(cam.scale, cam.scale);
+    ctx.translate(-cam.x, -cam.y);
+
+    drawWorld(ctx, cam, this.world, this.time, { arena: this.arena });
+    drawBoxes(ctx, cam, this.boxes, this.time);
+
+    const sorted = [...this.players].sort((a, b) => a.y - b.y);
+    for (const p of sorted) {
+      drawPlayer(ctx, cam, p, this.time, { self: p === this.player, now: this.time });
+    }
+
+    drawBullets(ctx, this.bullets);
+    drawParticles(ctx, this.particles);
+    drawFloating(ctx, this.floating);
+
+    // مؤشر التفاعل فوق الصندوق
+    if (this.interactTarget && this.interactTarget.kind === 'box') {
+      const b = this.interactTarget.box;
+      const pulse = 0.6 + 0.4 * Math.sin(this.time * 4);
+      ctx.save();
+      ctx.strokeStyle = `rgba(34,211,238,${pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -this.time * 30;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 38, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // تدرّج لوني خفيف لدفء المشهد (color grade)
+    ctx.fillStyle = 'rgba(34,211,238,0.015)';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+
+    // توهج أطراف الشاشة
+    if (!this._vig || this._vigW !== this.vw || this._vigH !== this.vh) {
+      this._vigW = this.vw;
+      this._vigH = this.vh;
+      this._vig = ctx.createRadialGradient(
+        this.vw / 2,
+        this.vh / 2,
+        Math.min(this.vw, this.vh) * 0.34,
+        this.vw / 2,
+        this.vh / 2,
+        Math.max(this.vw, this.vh) * 0.74,
+      );
+      this._vig.addColorStop(0, 'rgba(0,0,0,0)');
+      this._vig.addColorStop(0.7, 'rgba(0,0,0,0.14)');
+      this._vig.addColorStop(1, 'rgba(0,0,0,0.58)');
+    }
+    ctx.fillStyle = this._vig;
+    ctx.fillRect(0, 0, this.vw, this.vh);
+
+    // خطوط مسح خفيفة (scanlines) لطابع Cyber
+    if (!this._scan) {
+      const sc = document.createElement('canvas');
+      sc.width = 4;
+      sc.height = 4;
+      const sg = sc.getContext('2d');
+      sg.fillStyle = 'rgba(255,255,255,0.02)';
+      sg.fillRect(0, 0, 4, 1);
+      this._scan = ctx.createPattern(sc, 'repeat');
+    }
+    if (this._scan) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = this._scan;
+      ctx.fillRect(0, 0, this.vw, this.vh);
+      ctx.restore();
+    }
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}

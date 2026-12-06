@@ -16,7 +16,9 @@ export default {
 
     if (url.pathname === '/ws') {
       const room = url.searchParams.get('room') || 'main';
-      const id = env.ROOMS.idFromName(`island-${room}`);
+      // The version prefix creates a fresh Durable Object instance after a
+      // deploy, so an old hibernating instance cannot keep serving stale code.
+      const id = env.ROOMS.idFromName(`island-v3-${room}`);
       return env.ROOMS.get(id).fetch(request);
     }
 

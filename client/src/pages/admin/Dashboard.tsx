@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { useLang } from '../../i18n';
 import { api } from '../../api/client';
 import DoctorCode from '../../components/DoctorCode';
+import { openGameAdmin } from '../../lib/gameAdmin';
 
 interface Stats {
   students: number;
@@ -19,6 +20,17 @@ interface Stats {
 export default function Dashboard() {
   const { t } = useLang();
   const [stats, setStats] = useState<Stats | null>(null);
+  const [isGameOpening, setIsGameOpening] = useState(false);
+
+  const handleOpenGameAdmin = async () => {
+    if (isGameOpening) return;
+    setIsGameOpening(true);
+    try {
+      await openGameAdmin();
+    } finally {
+      setIsGameOpening(false);
+    }
+  };
 
   const load = () => api<{ stats: Stats }>('/api/admin/stats').then((d) => setStats(d.stats)).catch(() => {});
   useEffect(() => {
@@ -43,6 +55,35 @@ export default function Dashboard() {
           </div>
         </div>
       </motion.div>
+
+      {/* بطاقة الدخول المباشر للعبة */}
+      <motion.section
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.08 }}
+        className="relative overflow-hidden rounded-3xl border border-cyan-400/25 bg-gradient-to-br from-ink-800 via-ink-850 to-ink-900 p-5 sm:p-6"
+      >
+        <div className="pointer-events-none absolute -top-14 -start-14 h-48 w-48 rounded-full bg-cyan-500/15 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-cyan-500/15 text-2xl" aria-hidden="true">
+              🎮
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-lg font-black text-white">{t('admin.gameAdmin')}</h2>
+              <p className="mt-0.5 text-sm text-gray-400">{t('admin.gameAdminHint')}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenGameAdmin}
+            disabled={isGameOpening}
+            className="flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-black text-ink-950 shadow-lg shadow-cyan-500/25 transition-all hover:bg-cyan-400 active:scale-95 disabled:opacity-60"
+          >
+            {isGameOpening ? t('admin.gameAdminOpening') : `${t('admin.obOpen')} ←`}
+          </button>
+        </div>
+      </motion.section>
 
       {/* شريط الأرقام الرئيسية */}
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

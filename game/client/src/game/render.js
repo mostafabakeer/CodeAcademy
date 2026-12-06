@@ -1,0 +1,1423 @@
+// الرسم: العالم، الشخصيات، البورتريه، الميني‑ماب
+import { SKIN_TONES, HAIRS, OUTFITS, HATS, TRAILS, DIFFICULTY, BALANCE } from './config.js';
+import { clamp, hexA, lerp, roundRect } from './utils.js';
+
+const FONT = 'Cairo, "Segoe UI", Tahoma, sans-serif';
+
+export class Camera {
+  constructor() {
+    this.x = 1800;
+    this.y = 1200;
+    this.scale = 1;
+    this.shake = 0;
+    this.shakeX = 0;
+    this.shakeY = 0;
+    this.vw = 1280;
+    this.vh = 720;
+  }
+  resize(vw, vh) {
+    this.vw = vw;
+    this.vh = vh;
+    // نعرض حوالي 780 وحدة طولية من العالم
+    this.scale = clamp(vh / 780, 0.55, 1.6);
+  }
+  follow(tx, ty, dt, lookX = 0, lookY = 0) {
+    const k = 1 - Math.pow(0.0015, dt);
+    this.x = lerp(this.x, tx + lookX, k);
+    this.y = lerp(this.y, ty + lookY, k);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * 3);
+      const s = this.shake * 10;
+      this.shakeX = (Math.random() - 0.5) * s;
+      this.shakeY = (Math.random() - 0.5) * s;
+    } else {
+      this.shakeX = this.shakeY = 0;
+    }
+  }
+  addShake(v) {
+    this.shake = Math.min(1, this.shake + v);
+  }
+  apply(ctx) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(this.vw / 2 + this.shakeX, this.vh / 2 + this.shakeY);
+    ctx.scale(this.scale, this.scale);
+    ctx.translate(-this.x, -this.y);
+  }
+  screenToWorld(sx, sy) {
+    return {
+      x: (sx - this.vw / 2) / this.scale + this.x,
+      y: (sy - this.vh / 2) / this.scale + this.y,
+    };
+  }
+  inView(x, y, pad = 120) {
+    const hw = this.vw / 2 / this.scale + pad;
+    const hh = this.vh / 2 / this.scale + pad;
+    return Math.abs(x - this.x) < hw && Math.abs(y - this.y) < hh;
+  }
+}
+
+const ROADS = [
+  { x1: 1120, y1: 800, x2: 1560, y2: 1120, w: 120 },
+  { x1: 2480, y1: 800, x2: 2040, y2: 1120, w: 120 },
+  { x1: 1800, y1: 1530, x2: 1800, y2: 1640, w: 150 },
+  { x1: 1800, y1: 860, x2: 1800, y2: 760, w: 130 },
+];
+
+export function drawWorld(ctx, cam, world, time, state) {
+  const W = world.w;
+  const H = world.h;
+  ctx.fillStyle = '#04060d';
+  ctx.fillRect(-4000, -4000, 12000, 12000);
+
+  // أرضية العالم
+  const grd = ctx.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 2400);
+  grd.addColorStop(0, '#0a1526');
+  grd.addColorStop(0.6, '#060b17');
+  grd.addColorStop(1, '#03060d');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, W, H);
+
+  drawAtmosphere(ctx, W, H, time);
+  drawGrid(ctx, cam, time);
+
+  // طرق
+  for (const r of ROADS) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(13,26,46,0.95)';
+    ctx.lineWidth = r.w;
+    ctx.beginPath();
+    ctx.moveTo(r.x1, r.y1);
+    ctx.lineTo(r.x2, r.y2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(34,211,238,0.14)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([26, 26]);
+    ctx.lineDashOffset = -time * 40;
+    ctx.beginPath();
+    ctx.moveTo(r.x1, r.y1);
+    ctx.lineTo(r.x2, r.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // شظايا كود أرضية
+  ctx.save();
+  ctx.textAlign = 'center';
+  for (const d of world.decor) {
+    if (!cam.inView(d.x, d.y, 40)) continue;
+    ctx.globalAlpha = d.a * (0.7 + 0.3 * Math.sin(time * d.v + d.x));
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = `${d.s}px "Cairo", monospace`;
+    ctx.fillText(d.text, d.x, d.y);
+  }
+  ctx.restore();
+
+  // المناطق
+  for (const z of world.zones) {
+    if (z.id === 'arena' && state.arena && state.arena.active) continue;
+    drawZoneFloor(ctx, z, time);
+  }
+
+  // الحلبة
+  drawArenaFloor(ctx, world, time, state);
+
+  // العناصر
+  for (const p of world.props) {
+    if (!cam.inView(p.x, p.y, 180)) continue;
+    drawProp(ctx, p, time);
+  }
+
+  drawBorder(ctx, W, H, time);
+  drawZoneLabels(ctx, cam, world, time);
+}
+
+function drawAtmosphere(ctx, W, H, time) {
+  ctx.save();
+  // شعاع ضوء سماوي يمرّ ببطء عبر العالم
+  const bx = ((time * 34) % (W + 900)) - 450;
+  const beam = ctx.createLinearGradient(bx, 0, bx + 760, H);
+  beam.addColorStop(0, 'rgba(34,211,238,0)');
+  beam.addColorStop(0.5, 'rgba(34,211,238,0.045)');
+  beam.addColorStop(1, 'rgba(34,211,238,0)');
+  ctx.fillStyle = beam;
+  ctx.fillRect(0, 0, W, H);
+
+  // هالة حمراء خافتة في الوسط (هوية DR)
+  const halo = ctx.createRadialGradient(W / 2, H / 2, 500, W / 2, H / 2, 2100);
+  halo.addColorStop(0, 'rgba(225,29,49,0.045)');
+  halo.addColorStop(1, 'rgba(225,29,49,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, W, H);
+
+  // ضباب أرضي متحرك خفيف
+  const fogY = H * 0.5 + Math.sin(time * 0.15) * 300;
+  const fog = ctx.createRadialGradient(W / 2, fogY, 200, W / 2, fogY, 1600);
+  fog.addColorStop(0, 'rgba(56,189,248,0.03)');
+  fog.addColorStop(1, 'rgba(56,189,248,0)');
+  ctx.fillStyle = fog;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function drawGrid(ctx, cam, time) {
+  const step = 90;
+  const x0 = Math.floor((cam.x - cam.vw / 2 / cam.scale) / step) * step - step;
+  const x1 = cam.x + cam.vw / 2 / cam.scale + step;
+  const y0 = Math.floor((cam.y - cam.vh / 2 / cam.scale) / step) * step - step;
+  const y1 = cam.y + cam.vh / 2 / cam.scale + step;
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(56,189,248,0.055)';
+  ctx.beginPath();
+  for (let x = x0; x <= x1; x += step) {
+    ctx.moveTo(x, y0);
+    ctx.lineTo(x, y1);
+  }
+  for (let y = y0; y <= y1; y += step) {
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+  }
+  ctx.stroke();
+  // خطوط رئيسية متحركة
+  ctx.strokeStyle = 'rgba(34,211,238,0.10)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  const big = 450;
+  const bx0 = Math.floor(x0 / big) * big;
+  const by0 = Math.floor(y0 / big) * big;
+  for (let x = bx0; x <= x1; x += big) {
+    ctx.moveTo(x, y0);
+    ctx.lineTo(x, y1);
+  }
+  for (let y = by0; y <= y1; y += big) {
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawZoneFloor(ctx, z, time) {
+  ctx.save();
+  const pulse = 0.5 + 0.5 * Math.sin(time * 1.1 + z.x * 0.01);
+  const glow = 0.10 + pulse * 0.05;
+  if (z.shape === 'circle') {
+    const g = ctx.createRadialGradient(z.x, z.y, z.r * 0.15, z.x, z.y, z.r);
+    g.addColorStop(0, hexA(z.color, 0.07));
+    g.addColorStop(0.75, hexA(z.floor, 0.9));
+    g.addColorStop(1, hexA(z.color, 0.16));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = hexA(z.color, 0.55);
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = hexA(z.color, glow * 0.8);
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, z.r + 6, 0, Math.PI * 2);
+    ctx.stroke();
+    // حلقات داخلية
+    ctx.setLineDash([8, 18]);
+    ctx.lineDashOffset = time * 12;
+    ctx.strokeStyle = hexA(z.color, 0.22);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, z.r * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    roundRect(ctx, z.x, z.y, z.w, z.h, 26);
+    const g = ctx.createLinearGradient(z.x, z.y, z.x, z.y + z.h);
+    g.addColorStop(0, hexA(z.floor, 0.96));
+    g.addColorStop(0.5, hexA(z.floor, 0.72));
+    g.addColorStop(1, hexA(z.floor, 0.95));
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = hexA(z.color, 0.5);
+    ctx.stroke();
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = hexA(z.color, glow * 0.55);
+    ctx.stroke();
+    // زوايا مضيئة
+    ctx.strokeStyle = hexA(z.color, 0.9);
+    ctx.lineWidth = 5;
+    const s = 42;
+    const corners = [
+      [z.x, z.y, 1, 1],
+      [z.x + z.w, z.y, -1, 1],
+      [z.x, z.y + z.h, 1, -1],
+      [z.x + z.w, z.y + z.h, -1, -1],
+    ];
+    for (const [cx, cy, sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx + sx * s, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + sy * s);
+      ctx.stroke();
+    }
+    // خطوط أرضية
+    ctx.save();
+    ctx.beginPath();
+    roundRect(ctx, z.x, z.y, z.w, z.h, 26);
+    ctx.clip();
+    ctx.strokeStyle = hexA(z.color, 0.07);
+    ctx.lineWidth = 1;
+    for (let y = z.y + 40; y < z.y + z.h; y += 60) {
+      ctx.beginPath();
+      ctx.moveTo(z.x, y);
+      ctx.lineTo(z.x + z.w, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawZoneLabels(ctx, cam, world, time) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  for (const z of world.zones) {
+    const lx = z.shape === 'circle' ? z.x : z.x + z.w / 2;
+    const ly = z.shape === 'circle' ? z.y - z.r - 34 : z.y - 26;
+    if (!cam.inView(lx, ly, 260)) continue;
+    ctx.globalAlpha = 0.9;
+    ctx.font = `800 30px ${FONT}`;
+    ctx.fillStyle = hexA(z.color, 0.5);
+    ctx.fillText(z.name, lx, ly);
+    ctx.font = `600 14px ${FONT}`;
+    ctx.fillStyle = 'rgba(200,216,240,0.32)';
+    ctx.fillText(z.desc, lx, ly + 24);
+  }
+  ctx.restore();
+}
+
+function drawArenaFloor(ctx, world, time, state) {
+  const z = world.zones.find((q) => q.id === 'arena');
+  if (!z) return;
+  const ev = state.arena;
+  const active = ev && ev.active;
+  const col = active ? '#e11d31' : z.color;
+  ctx.save();
+  const g = ctx.createRadialGradient(z.x, z.y, 20, z.x, z.y, z.r);
+  g.addColorStop(0, hexA(active ? '#3a0710' : '#160a1c', 0.95));
+  g.addColorStop(1, hexA(col, 0.14));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = hexA(col, active ? 0.85 : 0.4);
+  ctx.lineWidth = active ? 5 : 3;
+  ctx.beginPath();
+  ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // حلقة الأمان المتقلصة
+  if (active && ev.radius) {
+    const r = ev.radius;
+    const pulse = 0.6 + 0.4 * Math.sin(time * 6);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = hexA('#ef4444', 0.55 + pulse * 0.35);
+    ctx.setLineDash([18, 12]);
+    ctx.lineDashOffset = -time * 80;
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = hexA('#fbbf24', 0.5);
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, r - 8, 0, Math.PI * 2);
+    ctx.stroke();
+    const fg = ctx.createRadialGradient(z.x, z.y, r * 0.85, z.x, z.y, r * 1.08);
+    fg.addColorStop(0, 'rgba(239,68,68,0)');
+    fg.addColorStop(1, 'rgba(239,68,68,0.26)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, r * 1.08, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBorder(ctx, W, H, time) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(225,29,49,0.28)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(225,29,49,0.08)';
+  ctx.lineWidth = 30;
+  ctx.strokeRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function drawProp(ctx, p, time) {
+  switch (p.type) {
+    case 'building': {
+      const { x, y, w, h, color } = p;
+      ctx.save();
+      ctx.fillStyle = 'rgba(4,8,16,0.6)';
+      roundRect(ctx, x - w / 2 + 8, y - h / 2 + 12, w, h, 12);
+      ctx.fill();
+      const g = ctx.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+      g.addColorStop(0, '#111a2e');
+      g.addColorStop(1, '#0a1222');
+      ctx.fillStyle = g;
+      roundRect(ctx, x - w / 2, y - h / 2, w, h, 12);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.75);
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      // شاشة
+      ctx.fillStyle = hexA(color, 0.22);
+      roundRect(ctx, x - w / 2 + 16, y - h / 2 + 12, w - 32, 22, 6);
+      ctx.fill();
+      ctx.fillStyle = hexA(color, 0.9);
+      ctx.font = `800 15px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.direction = 'rtl';
+      ctx.fillText(p.label, x, y + 13);
+      // هوائي
+      ctx.fillStyle = hexA(color, 0.9);
+      ctx.beginPath();
+      ctx.arc(x + w / 2 - 18, y - h / 2 + 8, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'shelf': {
+      const { x, y, w, h, color } = p;
+      ctx.save();
+      ctx.fillStyle = '#0d1424';
+      roundRect(ctx, x, y, w, h, 5);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.5);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const n = Math.floor(w / 16);
+      for (let i = 0; i < n; i++) {
+        const bh = 10 + ((i * 37) % 20);
+        ctx.fillStyle = hexA(['#22d3ee', '#a855f7', '#f59e0b', '#ef4444', '#10b981'][i % 5], 0.55);
+        ctx.fillRect(x + 6 + i * 14, y + h - bh - 4, 9, bh);
+      }
+      ctx.restore();
+      break;
+    }
+    case 'machine': {
+      const { x, y, w, h, color } = p;
+      ctx.save();
+      ctx.fillStyle = '#150f08';
+      roundRect(ctx, x - w / 2, y - h / 2, w, h, 10);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.6);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = hexA(color, 0.18 + 0.12 * Math.sin(time * 3 + x));
+      roundRect(ctx, x - w / 2 + 14, y - h / 2 + 12, w - 28, h - 36, 6);
+      ctx.fill();
+      ctx.fillStyle = hexA(color, 0.85);
+      for (let i = 0; i < 4; i++) {
+        ctx.fillRect(x - w / 2 + 20 + i * 22, y + h / 2 - 14, 12, 5);
+      }
+      ctx.restore();
+      break;
+    }
+    case 'rock': {
+      const { x, y, w, h } = p;
+      ctx.save();
+      ctx.fillStyle = '#1a1420';
+      ctx.strokeStyle = 'rgba(239,68,68,0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - w / 2, y + h / 2);
+      ctx.lineTo(x - w / 2 + 12, y - h / 2 + 8);
+      ctx.lineTo(x + w / 4, y - h / 2);
+      ctx.lineTo(x + w / 2, y);
+      ctx.lineTo(x + w / 2 - 8, y + h / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(239,68,68,0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x - w / 4, y - h / 4);
+      ctx.lineTo(x + w / 4, y + h / 4);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'fountain': {
+      const { x, y, r } = p;
+      ctx.save();
+      ctx.fillStyle = '#0b1c2c';
+      ctx.beginPath();
+      ctx.arc(x, y, r + 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(34,211,238,0.2)';
+      ctx.beginPath();
+      ctx.arc(x, y, r - 6, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 7; i++) {
+        const a = time * 0.7 + (i * Math.PI * 2) / 7;
+        const rr = r - 18 + Math.sin(time * 2 + i) * 5;
+        ctx.fillStyle = 'rgba(125,211,252,0.75)';
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(a) * rr, y + Math.sin(a) * rr, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'bench': {
+      const { x, y, w, h } = p;
+      ctx.save();
+      ctx.fillStyle = '#243044';
+      roundRect(ctx, x - w / 2, y - h / 2, w, h, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'pad': {
+      const { x, y, r, color } = p;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 2.2 + x * 0.02);
+      ctx.save();
+      ctx.fillStyle = hexA(color, 0.06 + pulse * 0.05);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.28 + pulse * 0.25);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 10]);
+      ctx.lineDashOffset = -time * 24;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = hexA(color, 0.18);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.62, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'holo': {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = `800 34px "Cairo", monospace`;
+      ctx.globalAlpha = 0.22 + 0.12 * Math.sin(time * 2 + p.x);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y + Math.sin(time * 1.4 + p.x) * 8);
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = hexA(p.color, 0.4);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 26, 26, 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'gear': {
+      const { x, y, r, color } = p;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(time * 0.35);
+      ctx.strokeStyle = hexA(color, 0.35);
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - 12), Math.sin(a) * (r - 12));
+        ctx.lineTo(Math.cos(a) * (r + 8), Math.sin(a) * (r + 8));
+        ctx.stroke();
+      }
+      ctx.restore();
+      break;
+    }
+    case 'pillar': {
+      const { x, y } = p;
+      ctx.save();
+      ctx.fillStyle = '#1a1024';
+      roundRect(ctx, x - 22, y - 22, 44, 44, 7);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(225,29,49,0.55)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(225,29,49,0.2)';
+      roundRect(ctx, x - 14, y - 14, 28, 28, 4);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'skull': {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.globalAlpha = 0.5;
+      ctx.font = '32px serif';
+      ctx.fillText('☠', p.x, p.y + Math.sin(time * 2) * 4);
+      ctx.restore();
+      break;
+    }
+    case 'arenaCore': {
+      const { x, y, r, color } = p;
+      ctx.save();
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, 'rgba(255,220,200,0.9)');
+      g.addColorStop(0.3, hexA(color, 0.6));
+      g.addColorStop(1, hexA(color, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = hexA(color, 0.4);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 8 + Math.sin(time * 2) * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ---------------- الصناديق ----------------
+export function drawBoxes(ctx, cam, boxes, time) {
+  for (const b of boxes) {
+    if (!cam.inView(b.x, b.y, 90)) continue;
+    const conf = DIFFICULTY[b.difficulty] || DIFFICULTY.easy;
+    ctx.save();
+    ctx.translate(b.x, b.y + Math.sin(time * 2 + b.bob) * 4);
+    // هالة
+    const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + b.bob);
+    if (b.active) {
+      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 54);
+      g.addColorStop(0, hexA(conf.color, 0.28 + pulse * 0.1));
+      g.addColorStop(1, hexA(conf.color, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 54, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // قاعدة
+    ctx.fillStyle = 'rgba(2,6,12,0.65)';
+    ctx.beginPath();
+    ctx.ellipse(0, 20, 26, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // صندوق
+    const bodyCol = b.active ? '#132238' : '#0c1220';
+    ctx.fillStyle = bodyCol;
+    roundRect(ctx, -22, -18, 44, 36, 7);
+    ctx.fill();
+    ctx.strokeStyle = b.active ? hexA(conf.color, 0.9) : 'rgba(100,116,139,0.4)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = b.active ? hexA(conf.color, 0.25) : 'rgba(30,41,59,0.5)';
+    roundRect(ctx, -22, -18, 44, 13, 6);
+    ctx.fill();
+    // قفل
+    ctx.fillStyle = b.active ? hexA(conf.color, 0.95) : 'rgba(100,116,139,0.5)';
+    roundRect(ctx, -5, -11, 10, 9, 2);
+    ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -12, 5, Math.PI, 0);
+    ctx.stroke();
+    // علامة
+    if (b.active) {
+      ctx.fillStyle = '#fff';
+      ctx.font = `800 16px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('؟', 0, 9);
+    } else {
+      ctx.fillStyle = 'rgba(148,163,184,0.7)';
+      ctx.font = `700 12px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(Math.ceil(b.respawnIn || 0) + 'ث', 0, 9);
+    }
+    // نقطة الصعوبة
+    ctx.fillStyle = conf.color;
+    ctx.beginPath();
+    ctx.arc(0, -29, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ---------------- الشخصيات ----------------
+export function drawPlayer(ctx, cam, p, time, opts = {}) {
+  if (!p.alive) {
+    if (!cam.inView(p.x, p.y, 80)) return;
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = 'rgba(148,163,184,0.5)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226,232,240,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p.x - 8, p.y - 8);
+    ctx.lineTo(p.x + 8, p.y + 8);
+    ctx.moveTo(p.x + 8, p.y - 8);
+    ctx.lineTo(p.x - 8, p.y + 8);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (!cam.inView(p.x, p.y, 120)) return;
+  const pal = p.palette;
+  const isSelf = !!opts.self;
+  const speed = Math.hypot(p.vx, p.vy);
+  const bob = Math.sin(time * 10 + p.walkPhase) * (speed > 30 ? 2.4 : 0.8);
+
+  ctx.save();
+
+  // الأثر
+  const trailColor = TRAILS[p.avatar.trail % TRAILS.length];
+  if (trailColor && trailColor.color !== 'transparent') {
+    for (let i = 0; i < p.trail.length; i++) {
+      const t = p.trail[i];
+      const age = (time - t.t) / 0.55;
+      if (age < 0 || age > 1) continue;
+      ctx.globalAlpha = (1 - age) * 0.28;
+      ctx.fillStyle = trailColor.color;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y + 8, 9 * (1 - age * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // الظل
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 22, 20, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(p.x, p.y + bob);
+
+  // هالة توهج حول اللاعب الحالي
+  if (isSelf) {
+    const gg = ctx.createRadialGradient(0, -2, 4, 0, -2, 46);
+    gg.addColorStop(0, 'rgba(34,211,238,0.24)');
+    gg.addColorStop(0.6, 'rgba(34,211,238,0.08)');
+    gg.addColorStop(1, 'rgba(34,211,238,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.arc(0, -2, 46, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // خط التصويب
+  if (isSelf) {
+    ctx.save();
+    ctx.rotate(p.aimAngle);
+    const g = ctx.createLinearGradient(0, 0, 120, 0);
+    g.addColorStop(0, 'rgba(34,211,238,0.28)');
+    g.addColorStop(1, 'rgba(34,211,238,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(18, -1.2, 110, 2.4);
+    ctx.restore();
+  }
+
+  // السلاح
+  ctx.save();
+  ctx.rotate(p.aimAngle);
+  const w = p.weapon || 0;
+  ctx.fillStyle = '#1f2937';
+  roundRect(ctx, 14, -4, 26 + w * 3, 8, 3);
+  ctx.fill();
+  ctx.fillStyle = ['#22d3ee', '#f59e0b', '#e11d31'][w] || '#22d3ee';
+  ctx.fillRect(34 + w * 3, -2.5, 8, 5);
+  ctx.restore();
+
+  // الجسم
+  ctx.fillStyle = pal.outfit.color;
+  roundRect(ctx, -15, -10, 30, 30, 10);
+  ctx.fill();
+  ctx.strokeStyle = pal.outfit.accent;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  // شريط الصدر
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  roundRect(ctx, -9, -3, 18, 4, 2);
+  ctx.fill();
+  // شعار
+  ctx.fillStyle = hexA(pal.outfit.accent, 0.8);
+  ctx.beginPath();
+  ctx.arc(0, 9, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // الرأس
+  ctx.fillStyle = pal.skin.color;
+  ctx.beginPath();
+  ctx.arc(0, -18, 13, 0, Math.PI * 2);
+  ctx.fill();
+  // شعر
+  drawHair(ctx, pal.hair, time, p.aimAngle);
+  // قبعة
+  drawHat(ctx, pal.hat, time);
+  // عيون
+  ctx.fillStyle = '#0b1020';
+  ctx.beginPath();
+  ctx.arc(-4.5, -16, 1.9, 0, Math.PI * 2);
+  ctx.arc(4.5, -16, 1.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // حماية/مناعة
+  if (opts.now != null) {
+    if (opts.now < p.protectionUntil) {
+      ctx.globalAlpha = 0.55 + 0.25 * Math.sin(time * 5);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 6]);
+      ctx.lineDashOffset = -time * 30;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    } else if (opts.now < p.immunityUntil) {
+      ctx.globalAlpha = 0.4 + 0.3 * Math.sin(time * 12);
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  ctx.restore();
+
+  // شريط الصحة + الاسم
+  const topY = p.y - 52;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  if (p.hp < p.maxHp - 0.5 || isSelf) {
+    const wBar = 46;
+    const ratio = clamp(p.hp / p.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(2,6,12,0.78)';
+    roundRect(ctx, p.x - wBar / 2, topY - 5, wBar, 7, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, p.x - wBar / 2, topY - 5, wBar, 7, 3.5);
+    ctx.stroke();
+    if (ratio > 0.001) {
+      const hg = ctx.createLinearGradient(0, topY - 5, 0, topY + 2);
+      const base = ratio > 0.5 ? '#10b981' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+      hg.addColorStop(0, '#ffffffcc');
+      hg.addColorStop(0.35, base);
+      hg.addColorStop(1, base);
+      ctx.fillStyle = hg;
+      roundRect(ctx, p.x - wBar / 2 + 0.5, topY - 4.5, (wBar - 1) * ratio, 6, 3);
+      ctx.fill();
+    }
+  }
+  ctx.font = `700 12px ${FONT}`;
+  ctx.fillStyle = isSelf ? '#7dd3fc' : 'rgba(226,232,240,0.92)';
+  ctx.fillText(p.name, p.x, topY - 12);
+  // شارة المستوى — بجانب الاسم وليست فوقه
+  if (!p.bot) {
+    const nameW = ctx.measureText(p.name).width;
+    const bx = p.x - nameW / 2 - 19;
+    const by = topY - 23;
+    ctx.save();
+    ctx.direction = 'ltr';
+    ctx.font = `800 9px ${FONT}`;
+    ctx.fillStyle = 'rgba(15,23,42,0.92)';
+    roundRect(ctx, bx - 16, by, 32, 13, 6.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251,191,36,0.6)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('Lv' + p.level, bx, by + 10);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // فقاعة الكلام
+  if (p.chatText) {
+    ctx.save();
+    ctx.font = `600 12px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.direction = 'rtl';
+    const tw = Math.min(240, ctx.measureText(p.chatText).width + 22);
+    const bx = p.x;
+    const by = p.y - 72;
+    ctx.fillStyle = 'rgba(8,14,26,0.92)';
+    roundRect(ctx, bx - tw / 2, by - 16, tw, 24, 10);
+    ctx.fill();
+    ctx.strokeStyle = hexA(p.chatColor, 0.65);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx - 5, by + 8);
+    ctx.lineTo(bx, by + 15);
+    ctx.lineTo(bx + 5, by + 8);
+    ctx.fillStyle = 'rgba(8,14,26,0.92)';
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(p.chatText, bx, by + 0.5);
+    ctx.restore();
+  }
+}
+
+function drawHair(ctx, hair, time, aim) {
+  ctx.save();
+  ctx.fillStyle = hair.color;
+  if (hair.style === 0) {
+    ctx.beginPath();
+    ctx.arc(0, -20, 13.5, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.lineTo(12, -24);
+    ctx.lineTo(-12, -24);
+    ctx.closePath();
+    ctx.fill();
+  } else if (hair.style === 1) {
+    ctx.beginPath();
+    ctx.arc(0, -19, 14, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-12, -22, 4, 9, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(12, -22, 4, 9, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, -20, 14.5, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-14, -20);
+    ctx.quadraticCurveTo(-22, -8 + Math.sin(time * 3) * 2, -16, 2);
+    ctx.quadraticCurveTo(-10, -6, -8, -16);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(14, -20);
+    ctx.quadraticCurveTo(22, -8 + Math.sin(time * 3 + 1) * 2, 16, 2);
+    ctx.quadraticCurveTo(10, -6, 8, -16);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHat(ctx, hat, time) {
+  if (!hat || hat.type === 'none') return;
+  const c = hat.color;
+  ctx.save();
+  switch (hat.type) {
+    case 'cap':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(0, -26, 13, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-13, -27, 26, 4);
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.fillRect(2, -27, 10, 3);
+      break;
+    case 'crown':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(-12, -28);
+      ctx.lineTo(-12, -38);
+      ctx.lineTo(-6, -32);
+      ctx.lineTo(0, -40);
+      ctx.lineTo(6, -32);
+      ctx.lineTo(12, -38);
+      ctx.lineTo(12, -28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e11d31';
+      ctx.beginPath();
+      ctx.arc(0, -31, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'phones':
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -20, 14, Math.PI * 0.95, Math.PI * 2.05);
+      ctx.stroke();
+      ctx.fillStyle = c;
+      roundRect(ctx, -18, -22, 6, 12, 3);
+      ctx.fill();
+      roundRect(ctx, 12, -22, 6, 12, 3);
+      ctx.fill();
+      break;
+    case 'halo':
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(time * 3);
+      ctx.beginPath();
+      ctx.ellipse(0, -38, 12, 4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'horns':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(-9, -28);
+      ctx.quadraticCurveTo(-16, -40, -8, -36);
+      ctx.quadraticCurveTo(-5, -32, -5, -28);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(9, -28);
+      ctx.quadraticCurveTo(16, -40, 8, -36);
+      ctx.quadraticCurveTo(5, -32, 5, -28);
+      ctx.fill();
+      break;
+    case 'wizard':
+      ctx.fillStyle = '#2a1b4d';
+      ctx.beginPath();
+      ctx.moveTo(-16, -26);
+      ctx.lineTo(16, -26);
+      ctx.lineTo(2, -48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(-2, -33, 2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'helmet':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(0, -21, 14.5, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0b1020';
+      roundRect(ctx, -13, -21, 26, 5, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(56,189,248,0.8)';
+      ctx.fillRect(-9, -25, 8, 3);
+      break;
+    default:
+      break;
+  }
+  ctx.restore();
+}
+
+// ---------------- الرصاص والجزيئات ----------------
+export function drawBullets(ctx, bullets) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const b of bullets) {
+    if (!b.active) continue;
+    ctx.strokeStyle = hexA(b.color, 0.28);
+    ctx.lineWidth = b.radius * 3.4;
+    ctx.beginPath();
+    ctx.moveTo(b.px, b.py);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = b.radius * 1.2;
+    ctx.beginPath();
+    ctx.moveTo(b.px, b.py);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function drawParticles(ctx, ps) {
+  ctx.save();
+  for (const p of ps.items) {
+    const a = clamp(p.life / p.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * (0.4 + a * 0.8), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function drawFloating(ctx, ft) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  for (const t of ft.items) {
+    const a = clamp(t.life / t.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.font = `800 ${t.size}px ${FONT}`;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(2,6,12,0.85)';
+    ctx.strokeText(t.text, t.x, t.y);
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x, t.y);
+  }
+  ctx.restore();
+}
+
+// ---------------- البورتريه ----------------
+export function drawPortrait(canvas, avatar, time = 0, opts = {}) {
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = canvas.clientWidth || 240;
+  const ch = canvas.clientHeight || 280;
+  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  const skin = SKIN_TONES[avatar.skin % SKIN_TONES.length];
+  const hair = HAIRS[avatar.hair % HAIRS.length];
+  const outfit = OUTFITS[avatar.outfit % OUTFITS.length];
+  const hat = HATS[avatar.hat % HATS.length];
+  const cx = cw / 2;
+  const cy = ch * 0.5;
+  const S = Math.min(cw, ch) / 300;
+  const breathe = Math.sin(time * 1.4) * 1.5;
+  const blink = Math.sin(time * 0.9) > 0.985 ? 0.15 : 1;
+
+  ctx.save();
+  ctx.translate(cx, cy + breathe);
+  ctx.scale(S, S);
+
+  // هالة خلفية
+  const bg = ctx.createRadialGradient(0, -10, 20, 0, 20, 180);
+  bg.addColorStop(0, hexA(outfit.color, 0.22));
+  bg.addColorStop(1, 'rgba(4,8,16,0)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(-170, -190, 340, 360);
+  if (opts.ring !== false) {
+    ctx.strokeStyle = hexA(outfit.color, 0.25);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 10]);
+    ctx.lineDashOffset = -time * 14;
+    ctx.beginPath();
+    ctx.arc(0, 0, 132, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // الجسم
+  ctx.fillStyle = outfit.color;
+  ctx.beginPath();
+  ctx.moveTo(-86, 150);
+  ctx.quadraticCurveTo(-78, 52, -40, 38);
+  ctx.quadraticCurveTo(0, 26, 40, 38);
+  ctx.quadraticCurveTo(78, 52, 86, 150);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = outfit.accent;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  // ياقة
+  ctx.fillStyle = outfit.accent;
+  ctx.beginPath();
+  ctx.moveTo(-30, 38);
+  ctx.quadraticCurveTo(0, 66, 30, 38);
+  ctx.quadraticCurveTo(0, 50, -30, 38);
+  ctx.fill();
+  // شعار DR
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.font = '800 18px Cairo, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('DR', 0, 96);
+
+  // الرقبة
+  ctx.fillStyle = skin.color;
+  roundRect(ctx, -16, 6, 32, 30, 10);
+  ctx.fill();
+
+  // الرأس
+  const headY = -36;
+  ctx.fillStyle = skin.color;
+  ctx.beginPath();
+  ctx.ellipse(0, headY, 58, 66, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // أذن
+  ctx.beginPath();
+  ctx.ellipse(-58, headY + 8, 10, 16, 0, 0, Math.PI * 2);
+  ctx.ellipse(58, headY + 8, 10, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // شعر خلفي
+  ctx.fillStyle = hair.color;
+  if (hair.style === 2) {
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 6, 66, 70, 0, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-62, headY);
+    ctx.quadraticCurveTo(-78, headY + 70, -52, headY + 86);
+    ctx.quadraticCurveTo(-46, headY + 40, -44, headY);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(62, headY);
+    ctx.quadraticCurveTo(78, headY + 70, 52, headY + 86);
+    ctx.quadraticCurveTo(46, headY + 40, 44, headY);
+    ctx.fill();
+  }
+
+  // الحاجبان
+  ctx.strokeStyle = hair.color;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-34, headY - 20);
+  ctx.quadraticCurveTo(-22, headY - 26, -10, headY - 20);
+  ctx.moveTo(34, headY - 20);
+  ctx.quadraticCurveTo(22, headY - 26, 10, headY - 20);
+  ctx.stroke();
+
+  // العيون
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.ellipse(-21, headY - 4, 10, 12 * blink, 0, 0, Math.PI * 2);
+  ctx.ellipse(21, headY - 4, 10, 12 * blink, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0b1020';
+  ctx.beginPath();
+  ctx.arc(-20, headY - 3, 5.4 * Math.min(1, blink + 0.08), 0, Math.PI * 2);
+  ctx.arc(22, headY - 3, 5.4 * Math.min(1, blink + 0.08), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.arc(-22, headY - 6, 1.7, 0, Math.PI * 2);
+  ctx.arc(20, headY - 6, 1.7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // الأنف
+  ctx.strokeStyle = 'rgba(90,50,30,0.45)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, headY + 6);
+  ctx.quadraticCurveTo(-4, headY + 18, 2, headY + 20);
+  ctx.stroke();
+  // الفم
+  ctx.strokeStyle = 'rgba(120,40,45,0.85)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-15, headY + 38);
+  ctx.quadraticCurveTo(0, headY + 48, 16, headY + 37);
+  ctx.stroke();
+
+  // شعر أمامي
+  ctx.fillStyle = hair.color;
+  if (hair.style === 0) {
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 34, 60, 40, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-58, headY - 34);
+    ctx.quadraticCurveTo(-30, headY - 52, 10, headY - 46);
+    ctx.quadraticCurveTo(-10, headY - 24, -58, headY - 12);
+    ctx.fill();
+  } else if (hair.style === 1) {
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 32, 62, 42, 0, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, headY - 74);
+    ctx.quadraticCurveTo(54, headY - 56, 46, headY - 16);
+    ctx.quadraticCurveTo(30, headY - 44, 4, headY - 50);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.ellipse(0, headY - 30, 63, 44, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // القبعة
+  drawPortraitHat(ctx, hat, headY, time);
+
+  ctx.restore();
+}
+
+function drawPortraitHat(ctx, hat, headY, time) {
+  if (!hat || hat.type === 'none') return;
+  const c = hat.color;
+  ctx.save();
+  switch (hat.type) {
+    case 'cap':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.ellipse(0, headY - 56, 64, 40, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-64, headY - 60, 128, 12);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillRect(10, headY - 60, 30, 8);
+      break;
+    case 'crown':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(-54, headY - 54);
+      ctx.lineTo(-54, headY - 96);
+      ctx.lineTo(-28, headY - 72);
+      ctx.lineTo(0, headY - 102);
+      ctx.lineTo(28, headY - 72);
+      ctx.lineTo(54, headY - 96);
+      ctx.lineTo(54, headY - 54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e11d31';
+      ctx.beginPath();
+      ctx.arc(0, headY - 72, 6, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'phones':
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(0, headY, 66, Math.PI * 0.93, Math.PI * 2.07);
+      ctx.stroke();
+      ctx.fillStyle = c;
+      roundRect(ctx, -82, headY - 18, 20, 46, 9);
+      ctx.fill();
+      roundRect(ctx, 62, headY - 18, 20, 46, 9);
+      ctx.fill();
+      break;
+    case 'halo':
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 8;
+      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(time * 3);
+      ctx.beginPath();
+      ctx.ellipse(0, headY - 108, 44, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'horns':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(-44, headY - 56);
+      ctx.quadraticCurveTo(-70, headY - 104, -40, headY - 84);
+      ctx.quadraticCurveTo(-30, headY - 70, -30, headY - 56);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(44, headY - 56);
+      ctx.quadraticCurveTo(70, headY - 104, 40, headY - 84);
+      ctx.quadraticCurveTo(30, headY - 70, 30, headY - 56);
+      ctx.fill();
+      break;
+    case 'wizard':
+      ctx.fillStyle = '#2a1b4d';
+      ctx.beginPath();
+      ctx.moveTo(-62, headY - 52);
+      ctx.lineTo(62, headY - 52);
+      ctx.quadraticCurveTo(30, headY - 130, 4, headY - 170);
+      ctx.quadraticCurveTo(6, headY - 110, -62, headY - 52);
+      ctx.fill();
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(-4, headY - 78, 7, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'helmet':
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.ellipse(0, headY - 18, 64, 62, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0b1020';
+      roundRect(ctx, -62, headY - 34, 124, 18, 6);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(56,189,248,0.85)';
+      ctx.fillRect(-40, headY - 50, 34, 8);
+      break;
+    default:
+      break;
+  }
+  ctx.restore();
+}
+
+// ---------------- الميني ماب ----------------
+export function drawMinimap(canvas, world, state, time) {
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = canvas.clientWidth || 170;
+  const ch = canvas.clientHeight || 120;
+  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+  const sc = Math.min(cw / world.w, ch / world.h);
+  const ox = (cw - world.w * sc) / 2;
+  const oy = (ch - world.h * sc) / 2;
+
+  ctx.fillStyle = 'rgba(4,8,16,0.85)';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(sc, sc);
+
+  for (const z of world.zones) {
+    ctx.fillStyle = hexA(z.color, 0.16);
+    ctx.strokeStyle = hexA(z.color, 0.5);
+    ctx.lineWidth = 3 / sc;
+    if (z.shape === 'circle') {
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      roundRect(ctx, z.x, z.y, z.w, z.h, 30);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  for (const b of state.boxes) {
+    if (!b.active) continue;
+    ctx.fillStyle = (DIFFICULTY[b.difficulty] || DIFFICULTY.easy).color;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 2.1 / sc, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (state.arena && state.arena.active) {
+    const z = world.zones.find((q) => q.id === 'arena');
+    if (z) {
+      ctx.strokeStyle = 'rgba(239,68,68,0.9)';
+      ctx.lineWidth = 5 / sc;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, state.arena.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  for (const p of state.players) {
+    if (!p.alive) continue;
+    const self = p.id === state.selfId;
+    ctx.fillStyle = self ? '#ffffff' : p.bot ? '#64748b' : '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, (self ? 3.4 : 2.6) / sc, 0, Math.PI * 2);
+    ctx.fill();
+    if (self) {
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.2 / sc;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5.6 / sc, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}

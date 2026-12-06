@@ -19,4 +19,7 @@ new_sqlite_classes = ["GameRoom"]
 
 [vars]
 SUPABASE_URL = "https://jtbcwaydcpzckbijxeps.supabase.co"
-GAME_VERSION = "0.1.0"
+# SUPABASE_SERVICE_KEY is a secret: wrangler secret put SUPABASE_SERVICE_KEY
+GAME_VERSION = "0.4.1"
+# أصل الموقع الأساسي الموثوق للتحقق من جلسة الأدمن في مسار SSO الاحتياطي.
+MAIN_ORIGIN = "https://codeacademy2.drcode.workers.dev"

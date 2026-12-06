@@ -1,0 +1,4 @@
+# أسرار التطوير المحلي — لا تُرفع
+.dev.vars
+.wrangler/
+node_modules/
