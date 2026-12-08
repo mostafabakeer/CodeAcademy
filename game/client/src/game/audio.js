@@ -102,10 +102,24 @@ export class AudioFX {
     } else if (weapon === 'scatter') {
       this.noise({ dur: 0.16, vol: 0.32, freq: 900, q: 0.7, type: 'lowpass' });
       this.tone({ freq: 120, to: 60, dur: 0.18, type: 'square', vol: 0.12 });
+    } else if (weapon === 'gauntlet') {
+      this.tone({ freq: 300, to: 90, dur: 0.14, type: 'sawtooth', vol: 0.18 });
+      this.noise({ dur: 0.09, vol: 0.2, freq: 1800, q: 1.2 });
+    } else if (weapon === 'grenade') {
+      this.tone({ freq: 170, to: 60, dur: 0.22, type: 'triangle', vol: 0.16 });
+      this.noise({ dur: 0.12, vol: 0.16, freq: 700, q: 0.6, type: 'lowpass' });
+    } else if (weapon === 'arc') {
+      this.tone({ freq: 1200, to: 640, dur: 0.07, type: 'square', vol: 0.08 });
+      this.noise({ dur: 0.05, vol: 0.08, freq: 4200, q: 2 });
     } else {
       this.tone({ freq: 880, to: 380, dur: 0.09, type: 'square', vol: 0.1 });
       this.noise({ dur: 0.05, vol: 0.1, freq: 3000, q: 1.5 });
     }
+  }
+
+  dash() {
+    this.noise({ dur: 0.18, vol: 0.16, freq: 2600, q: 0.8 });
+    this.tone({ freq: 420, to: 1200, dur: 0.16, type: 'sine', vol: 0.1 });
   }
 
   hit() {

@@ -57,6 +57,14 @@ export class Player {
     this.lpToday = opts.lpToday || 0;
     this.lpDay = opts.lpDay || '';
     this.lastVictims = opts.lastVictims || {};
+    this.kit = opts.kit || 'nova';
+    this.energy = opts.energy ?? 100;
+    this.energyMax = opts.energyMax ?? 100;
+    this.abilityCd = { q: 0, f: 0 };
+    this.shieldUntil = 0;
+    this.overchargeUntil = 0;
+    this.slowUntil = 0;
+    this.dashUntil = 0;
   }
 
   get levelNow() {
@@ -113,6 +121,8 @@ export class Player {
     if (this.chatUntil < now) this.chatText = '';
     if (this.bankFlash > 0) this.bankFlash = Math.max(0, this.bankFlash - dt);
     this.protectionUntil = this.protectionUntil || 0;
+    // الطاقة تتجدد بهدوء — الإجابات الصحيحة تعطي دفعة أكبر.
+    this.energy = Math.min(this.energyMax, this.energy + 2.4 * dt);
   }
 
   respawn(now) {
@@ -125,6 +135,11 @@ export class Player {
     this.trail = [];
     this.immunityUntil = now + BALANCE.spawnImmunity;
     this.respawnAt = 0;
+    this.shieldUntil = 0;
+    this.overchargeUntil = 0;
+    this.slowUntil = 0;
+    this.dashUntil = 0;
+    this.abilityAuraUntil = 0;
   }
 
   isProtected(now, levelCap = BALANCE.newbieLevel) {
@@ -170,6 +185,13 @@ export class Bullet {
     this.knock = 0;
     this.hitIds = null;
     this.pierce = 0;
+    this.chain = 0;
+    this.chainRange = 0;
+    this.aoe = 0;
+    this.slow = 0;
+    this.kind = 'bolt';
+    this.ownerIsBot = false;
+    this.maxLife = 0;
     this.active = false;
     return this;
   }

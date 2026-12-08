@@ -2,7 +2,7 @@
 // عالم دكتور كود — إعدادات اللعبة والبيانات الثابتة
 // ============================================================
 
-export const GAME_VERSION = '0.6.0';
+export const GAME_VERSION = '0.7.0';
 export const STORAGE_KEY = 'drcode_world_profile_v2';
 export const SETTINGS_KEY = 'drcode_world_settings_v2';
 
@@ -52,6 +52,7 @@ export const WEAPONS = [
     name: 'بلازما',
     icon: '✦',
     color: '#22d3ee',
+    kind: 'bolt',
     damage: 13,
     cooldown: 0.3,
     speed: 980,
@@ -60,6 +61,7 @@ export const WEAPONS = [
     spread: 0.03,
     radius: 5,
     knock: 40,
+    price: 0,
     desc: 'سلاح متوازن — سريع ودقيق.',
   },
   {
@@ -67,6 +69,7 @@ export const WEAPONS = [
     name: 'شوتجن',
     icon: '✹',
     color: '#f59e0b',
+    kind: 'bolt',
     damage: 7,
     cooldown: 0.82,
     speed: 820,
@@ -75,6 +78,7 @@ export const WEAPONS = [
     spread: 0.34,
     radius: 4,
     knock: 90,
+    price: 0,
     desc: 'خمس طلقات قريبة — قوي في الاشتباك.',
   },
   {
@@ -82,6 +86,7 @@ export const WEAPONS = [
     name: 'قناص',
     icon: '⌁',
     color: '#e11d31',
+    kind: 'bolt',
     damage: 36,
     cooldown: 1.15,
     speed: 1700,
@@ -90,9 +95,122 @@ export const WEAPONS = [
     spread: 0,
     radius: 4,
     knock: 140,
-    desc: 'طلقة واحدة بعيدة وقوية — بطيئة.',
+    pierce: 1,
+    price: 0,
+    desc: 'طلقة واحدة بعيدة تخترق هدفًا — بطيئة.',
+  },
+  {
+    id: 'gauntlet',
+    name: 'قفاز صاعق',
+    icon: '⚡',
+    color: '#8b5cf6',
+    kind: 'melee',
+    damage: 30,
+    cooldown: 0.6,
+    speed: 0,
+    range: 108,
+    arc: 1.15,
+    radius: 16,
+    knock: 130,
+    price: 80,
+    desc: 'ضربة قريبة في قوس أمامك — تُبطئ الهدف.',
+  },
+  {
+    id: 'grenade',
+    name: 'قاذف لزوج',
+    icon: '◉',
+    color: '#10b981',
+    kind: 'grenade',
+    damage: 20,
+    cooldown: 1.0,
+    speed: 520,
+    range: 620,
+    pellets: 1,
+    spread: 0,
+    radius: 7,
+    aoe: 92,
+    slow: 2.2,
+    knock: 60,
+    price: 110,
+    desc: 'قذيفة تنفجر وتُبطئ كل من في المنطقة.',
+  },
+  {
+    id: 'arc',
+    name: 'قوس كهربي',
+    icon: 'ϟ',
+    color: '#f59e0b',
+    kind: 'bolt',
+    damage: 10,
+    cooldown: 0.24,
+    speed: 930,
+    range: 640,
+    pellets: 1,
+    spread: 0.05,
+    radius: 4,
+    knock: 25,
+    chain: 2,
+    chainRange: 240,
+    price: 140,
+    desc: 'طلقات سريعة تنتقل بين هدفين قريبين.',
   },
 ];
+
+// قدرات اللاعب: Q اندفاع دائم، F قدرة الشخصية (تختلف حسب الـKit).
+export const ABILITIES = {
+  dash: {
+    id: 'dash',
+    name: 'اندفاع',
+    icon: '➤',
+    key: 'Q',
+    cooldown: 4.5,
+    cost: 25,
+    desc: 'قفزة سريعة في اتجاه التصويب مع مناعة قصيرة.',
+  },
+  shield: {
+    id: 'shield',
+    name: 'درع نبضي',
+    icon: '🛡',
+    key: 'F',
+    cooldown: 14,
+    cost: 40,
+    duration: 3,
+    reduction: 0.55,
+    desc: 'يمتص 55% من الضرر لمدة 3 ثوانٍ.',
+  },
+  heal: {
+    id: 'heal',
+    name: 'نبضة شفاء',
+    icon: '✚',
+    key: 'F',
+    cooldown: 16,
+    cost: 45,
+    amount: 30,
+    desc: 'يستعيد 30 نقطة صحة فورًا.',
+  },
+  overcharge: {
+    id: 'overcharge',
+    name: 'شحن زائد',
+    icon: '⚡',
+    key: 'F',
+    cooldown: 18,
+    cost: 50,
+    duration: 5,
+    damageMul: 1.4,
+    desc: 'يزيد ضرر أسلحتك 40% لمدة 5 ثوانٍ.',
+  },
+  slow: {
+    id: 'slow',
+    name: 'حقل تباطؤ',
+    icon: '❄',
+    key: 'F',
+    cooldown: 15,
+    cost: 40,
+    duration: 3,
+    radius: 190,
+    factor: 0.5,
+    desc: 'يُبطئ الأعداء حولك 50% لمدة 3 ثوانٍ.',
+  },
+};
 
 export const SKIN_TONES = [
   { name: 'فاتح', color: '#f3d3b5' },
@@ -112,17 +230,25 @@ export const HAIRS = [
   { name: 'بنفسجي', color: '#8b5cf6', style: 1 },
   { name: 'أبيض', color: '#d8dee9', style: 2 },
   { name: 'وردي', color: '#ec4899', style: 0 },
+  { name: 'حلاقة تقنية', color: '#2b2f3a', style: 3 },
+  { name: 'كيرلي', color: '#5a3a22', style: 4 },
+  { name: 'ذيل حصان', color: '#1f2937', style: 5 },
+  { name: 'موهوك', color: '#06b6d4', style: 6 },
 ];
 
 export const OUTFITS = [
-  { name: 'كود', color: '#e11d31', accent: '#0b1020' },
-  { name: 'نيون', color: '#22d3ee', accent: '#082f3a' },
-  { name: 'بنفسجي', color: '#8b5cf6', accent: '#1e1033' },
-  { name: 'زمردي', color: '#10b981', accent: '#05261c' },
-  { name: 'ذهبي', color: '#f59e0b', accent: '#2a1b03' },
-  { name: 'أبيض', color: '#e2e8f0', accent: '#151a28' },
-  { name: 'أسود', color: '#1f2937', accent: '#0a0e18' },
-  { name: 'برتقالي', color: '#fb7185', accent: '#2a0d16' },
+  { name: 'كود', color: '#e11d31', accent: '#0b1020', style: 0 },
+  { name: 'نيون', color: '#22d3ee', accent: '#082f3a', style: 1 },
+  { name: 'بنفسجي', color: '#8b5cf6', accent: '#1e1033', style: 2 },
+  { name: 'زمردي', color: '#10b981', accent: '#05261c', style: 0 },
+  { name: 'ذهبي', color: '#f59e0b', accent: '#2a1b03', style: 1 },
+  { name: 'أبيض', color: '#e2e8f0', accent: '#151a28', style: 2 },
+  { name: 'أسود', color: '#1f2937', accent: '#0a0e18', style: 3 },
+  { name: 'برتقالي', color: '#fb7185', accent: '#2a0d16', style: 0 },
+  { name: 'أكاديمية', color: '#3b82f6', accent: '#0b1020', style: 1 },
+  { name: 'مختبر', color: '#14b8a6', accent: '#04211f', style: 2 },
+  { name: 'درع خفيف', color: '#64748b', accent: '#111827', style: 3 },
+  { name: 'عباءة', color: '#7c3aed', accent: '#170b2e', style: 1 },
 ];
 
 export const HATS = [
@@ -134,6 +260,10 @@ export const HATS = [
   { name: 'قرون', color: '#ef4444', type: 'horns' },
   { name: 'قبعة ساحر', color: '#8b5cf6', type: 'wizard' },
   { name: 'خوذة', color: '#94a3b8', type: 'helmet' },
+  { name: 'نظارة VR', color: '#22d3ee', type: 'visor' },
+  { name: 'خوذة ميكا', color: '#f59e0b', type: 'mecha' },
+  { name: 'قبعة تخرج', color: '#0f172a', type: 'grad' },
+  { name: 'قناع بيانات', color: '#a855f7', type: 'mask' },
 ];
 
 export const TRAILS = [
@@ -143,7 +273,71 @@ export const TRAILS = [
   { name: 'بنفسجي', color: '#a855f7' },
   { name: 'أخضر', color: '#10b981' },
   { name: 'بدون', color: 'transparent' },
+  { name: 'نبضي', color: '#38bdf8' },
+  { name: 'وردي', color: '#f472b6' },
 ];
+
+// شخصيات جاهزة (Kits): كل واحدة = شكل + سلاح بداية + قدرة مميزة.
+export const KITS = [
+  {
+    id: 'nova',
+    name: 'نوفا',
+    role: 'متوازن',
+    desc: 'شخصية البداية — سلاح سريع وقدرة شحن زائد.',
+    avatar: { skin: 2, hair: 2, outfit: 1, hat: 3, trail: 0 },
+    weapon: 0,
+    ability: 'overcharge',
+  },
+  {
+    id: 'cipher',
+    name: 'سايفر',
+    role: 'قناص',
+    desc: 'ضرر بعيد عالي مع شحن زائد للطلقات.',
+    avatar: { skin: 1, hair: 0, outfit: 6, hat: 2, trail: 1 },
+    weapon: 2,
+    ability: 'overcharge',
+  },
+  {
+    id: 'bolt',
+    name: 'بولت',
+    role: 'هجوم',
+    desc: 'قريب وسريع — قفاز صاعق ودرع نبضي.',
+    avatar: { skin: 4, hair: 4, outfit: 2, hat: 0, trail: 3 },
+    weapon: 3,
+    ability: 'shield',
+  },
+  {
+    id: 'guard',
+    name: 'جارد',
+    role: 'دفاع',
+    desc: 'يصمد في الاشتباك بدرع نبضي وبنية صلبة.',
+    avatar: { skin: 0, hair: 1, outfit: 10, hat: 7, trail: 4 },
+    weapon: 1,
+    ability: 'shield',
+  },
+  {
+    id: 'hazza',
+    name: 'هزّة',
+    role: 'تحكم',
+    desc: 'يُبطئ الخصوم ويسيطر على منطقة القتال.',
+    avatar: { skin: 3, hair: 5, outfit: 4, hat: 8, trail: 2 },
+    weapon: 4,
+    ability: 'slow',
+  },
+  {
+    id: 'lumen',
+    name: 'لومن',
+    role: 'دعم',
+    desc: 'يستعيد صحته ويصمد أطول في المعارك.',
+    avatar: { skin: 5, hair: 6, outfit: 5, hat: 5, trail: 5 },
+    weapon: 5,
+    ability: 'heal',
+  },
+];
+
+export function getKit(id) {
+  return KITS.find((k) => k.id === id) || KITS[0];
+}
 
 export const ZONES = [
   {

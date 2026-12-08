@@ -307,6 +307,14 @@ button {
 .char-stats b {
   color: var(--cyan);
 }
+.char-stats .kit-line {
+  flex-basis: 100%;
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+.char-stats .kit-line b {
+  color: #c4b5fd;
+}
 
 .form-card {
   justify-content: center;
@@ -702,6 +710,40 @@ button {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* شريط الطاقة */
+.energy-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  direction: ltr;
+}
+.energy-ico {
+  font-size: 8px;
+  line-height: 1;
+}
+.energy-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.energy-track i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #fbbf24, #f59e0b);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+  transition: width 0.2s;
+}
+.energy-val {
+  font-size: 7px !important;
+  color: #fbbf24 !important;
+  min-width: 16px;
+  text-align: end;
+}
 
 /* الميني ماب */
 .minimap-wrap {
@@ -839,6 +881,21 @@ button {
   background: rgba(34, 211, 238, 0.09);
   transform: translateY(-3px);
 }
+.weapon-btn .w-lock {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(2, 6, 12, 0.72);
+  font-size: 15px;
+}
+.weapon-btn.locked .w-lock {
+  display: grid;
+}
+.weapon-btn.locked .w-ico {
+  opacity: 0.35;
+}
 
 /* التحكم */
 .controls {
@@ -929,6 +986,42 @@ button {
 .round.sprint.on {
   background: rgba(34, 211, 238, 0.2);
   border-color: var(--cyan);
+}
+/* أزرار القدرات */
+.round.ability {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  font-size: 20px;
+  border-color: rgba(251, 191, 36, 0.32);
+  color: #fbbf24;
+}
+.round.ability.dash {
+  font-size: 24px;
+  color: #22d3ee;
+  border-color: rgba(34, 211, 238, 0.32);
+}
+.round.ability.ready {
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.25);
+  border-color: rgba(251, 191, 36, 0.7);
+}
+.round.ability.dash.ready {
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.28);
+  border-color: rgba(34, 211, 238, 0.75);
+}
+.round.ability .cd {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(2, 6, 12, 0.72);
+  font-size: 15px;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+.round.ability .cd:empty {
+  display: none;
 }
 
 /* تلميح التفاعل */
@@ -1286,6 +1379,38 @@ button {
   width: 24px;
   height: 24px;
 }
+.kit-opts {
+  gap: 7px;
+}
+.kit-card {
+  min-width: 96px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: start;
+  transition: 0.15s;
+}
+.kit-card b {
+  font-size: 13px;
+}
+.kit-card span {
+  font-size: 10px;
+  color: var(--muted);
+}
+.kit-card em {
+  font-style: normal;
+  font-size: 9px;
+  color: var(--cyan);
+}
+.kit-card.on {
+  border-color: var(--cyan);
+  background: rgba(34, 211, 238, 0.1);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.14);
+}
 
 /* المتجر */
 .shop-head {
@@ -1325,6 +1450,44 @@ button {
   color: var(--gold);
   font-size: 11px;
   font-weight: 700;
+}
+.shop-section-title {
+  margin-top: 14px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #cbd5e1;
+  border-inline-start: 3px solid var(--cyan);
+  padding-inline-start: 8px;
+}
+.weapons-grid {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+.shop-item.weapon-shop {
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+  transition: 0.15s;
+}
+.shop-item.weapon-shop:hover {
+  border-color: rgba(34, 211, 238, 0.5);
+  transform: translateY(-2px);
+}
+.shop-item.weapon-shop.owned {
+  border-color: rgba(16, 185, 129, 0.4);
+}
+.shop-item.weapon-shop.active {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.15);
+}
+.shop-item.weapon-shop i {
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  font-style: normal;
+}
+.shop-item .w-stat {
+  font-size: 9px;
+  color: var(--muted);
 }
 .hat-demo {
   border-radius: 9px 9px 3px 3px !important;
@@ -1671,6 +1834,7 @@ button {
   .round { width: 54px; height: 54px; font-size: 18px; }
   .round.fire { width: 68px; height: 68px; font-size: 24px; }
   .round.interact { width: 46px; height: 46px; font-size: 14px; }
+  .round.ability { width: 44px; height: 44px; font-size: 16px; }
   .controls { bottom: 10px; left: 10px; right: 10px; }
   .action-side { gap: 8px; }
   .move-side { gap: 8px; }

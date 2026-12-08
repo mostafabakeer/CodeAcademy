@@ -3,6 +3,9 @@ import {
   BALANCE,
   REWARDS,
   WEAPONS,
+  ABILITIES,
+  KITS,
+  getKit,
   LOCAL_QUESTIONS,
   CHAT_PHRASES,
   BOT_NAMES,
@@ -73,6 +76,16 @@ export class Game {
     this.bulletSeq = 0;
 
     const today = new Date().toISOString().slice(0, 10);
+    const savedKit = profile.kit && KITS.some((k) => k.id === profile.kit) ? profile.kit : 'nova';
+    const starterKit = getKit(savedKit);
+    const unlocked = Array.isArray(profile.unlockedWeapons)
+      ? profile.unlockedWeapons.filter((i) => Number.isInteger(i) && i >= 0 && i < WEAPONS.length)
+      : [0, 1, 2];
+    for (const free of [0, 1, 2]) if (!unlocked.includes(free)) unlocked.push(free);
+    const startWeapon = Number.isInteger(profile.weapon)
+      ? clamp(profile.weapon, 0, WEAPONS.length - 1)
+      : starterKit.weapon;
+    if (!unlocked.includes(startWeapon)) unlocked.push(startWeapon);
     this.player = new Player({
       id: 'me',
       name: profile.name || 'طالب',
@@ -91,9 +104,12 @@ export class Game {
       lpDay: today,
       protectionUntil: BALANCE.newbieSeconds,
       lastVictims: profile.lastVictims || {},
+      kit: starterKit.id,
+      weapon: startWeapon,
       x: SPAWN_POINT.x,
       y: SPAWN_POINT.y,
     });
+    this.player.unlockedWeapons = unlocked;
     this.player.level = levelFromXp(this.player.xp);
     this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
     this.player.boxCooldownUntil = 0;
@@ -156,6 +172,7 @@ export class Game {
     return spots.map((s, i) => {
       const name = BOT_NAMES[i % BOT_NAMES.length] + ' (بوت)';
       const lvl = randInt(6, 12);
+      const kit = KITS[randInt(0, KITS.length - 1)];
       const b = new Player({
         id: `bot${i}`,
         name,
@@ -176,10 +193,12 @@ export class Game {
         bank: randInt(50, 300),
         coins: randInt(10, 120),
         kills: randInt(0, 9),
-        weapon: randInt(0, 2),
+        kit: kit.id,
+        weapon: kit.weapon,
         immunityUntil: 0,
         noProtection: true,
       });
+      b.unlockedWeapons = WEAPONS.map((_, wi) => wi);
       b.speed = rand(205, 235);
       b.thinkAt = 0;
       b.route = [];
@@ -289,7 +308,8 @@ export class Game {
     const p = this.player;
     const inp = this.input;
     const mv = inp.moveVector();
-    const spd = BALANCE.walkSpeed * (inp.sprint ? BALANCE.sprintMul : 1);
+    const slowMul = p.slowUntil > this.time ? 0.5 : 1;
+    const spd = BALANCE.walkSpeed * (inp.sprint ? BALANCE.sprintMul : 1) * slowMul;
     p.vx = mv.x * spd;
     p.vy = mv.y * spd;
     if (mv.mag > 0.01) {
@@ -320,7 +340,104 @@ export class Game {
     const w = inp.consumeWeapon();
     if (w >= 0) this.setWeapon(w);
     if (inp.consumeInteract()) this.interact();
+    if (inp.consumeAbility('q')) this.tryDash();
+    if (inp.consumeAbility('f')) this.useAbility();
     if (inp.firing) this.playerShoot();
+  }
+
+  tryDash() {
+    const p = this.player;
+    if (!p.alive) return;
+    const ab = ABILITIES.dash;
+    if (this.time < p.abilityCd.q) return;
+    if (p.energy < ab.cost) {
+      this.hint('طاقة غير كافية للاندفاع ⚡', 1600);
+      return;
+    }
+    p.energy -= ab.cost;
+    p.abilityCd.q = this.time + ab.cooldown;
+    p.dashUntil = this.time + 0.28;
+    const dist = 250;
+    const steps = 10;
+    const dx = (Math.cos(p.aimAngle) * dist) / steps;
+    const dy = (Math.sin(p.aimAngle) * dist) / steps;
+    for (let i = 0; i < steps; i++) {
+      const res = this.world.move(p.x, p.y, p.radius, dx, dy);
+      p.x = res.x;
+      p.y = res.y;
+      if (i % 2 === 0) {
+        this.particles.burst(p.x, p.y, 1, {
+          color: '#22d3ee',
+          speed: 40,
+          life: 0.3,
+          size: 4,
+        });
+      }
+    }
+    p.angle = p.aimAngle;
+    this.audio.dash ? this.audio.dash() : this.audio.ui();
+    this.camera.addShake(0.12);
+  }
+
+  useAbility() {
+    const p = this.player;
+    if (!p.alive) return;
+    const kit = getKit(p.kit);
+    const ab = ABILITIES[kit.ability] || ABILITIES.dash;
+    if (this.time < p.abilityCd.f) return;
+    if (ab.id === 'heal' && p.hp >= p.maxHp - 0.5) {
+      this.hint('صحتك كاملة بالفعل ✚', 1500);
+      return;
+    }
+    if (p.energy < ab.cost) {
+      this.hint('طاقة غير كافية للقدرة ⚡', 1600);
+      return;
+    }
+    p.energy -= ab.cost;
+    p.abilityCd.f = this.time + ab.cooldown;
+    let msg = '';
+    if (ab.id === 'shield') {
+      p.shieldUntil = this.time + ab.duration;
+      msg = `🛡 ${ab.name} — ${Math.round(ab.reduction * 100)}% ضرر لمدة ${ab.duration}ث`;
+    } else if (ab.id === 'heal') {
+      const before = p.hp;
+      p.hp = Math.min(p.maxHp, p.hp + ab.amount);
+      msg = `✚ ${ab.name} — استعدت ${Math.round(p.hp - before)} صحة`;
+      this.particles.burst(p.x, p.y, 16, { color: '#10b981', speed: 120, life: 0.6, size: 4 });
+    } else if (ab.id === 'overcharge') {
+      p.overchargeUntil = this.time + ab.duration;
+      msg = `⚡ ${ab.name} — +${Math.round((ab.damageMul - 1) * 100)}% ضرر لمدة ${ab.duration}ث`;
+    } else if (ab.id === 'slow') {
+      p.abilityAuraUntil = this.time + ab.duration;
+      let count = 0;
+      for (const o of this.players) {
+        if (o === p || !o.alive) continue;
+        const d = Math.hypot(o.x - p.x, o.y - p.y);
+        if (d <= ab.radius) {
+          o.slowUntil = Math.max(o.slowUntil, this.time + ab.duration);
+          count++;
+        }
+      }
+      msg = `❄ ${ab.name} — أبطأت ${count} خصم لمدة ${ab.duration}ث`;
+      this.particles.burst(p.x, p.y, 22, { color: '#38bdf8', speed: 160, life: 0.7, size: 4 });
+    }
+    p.energy = Math.max(0, p.energy);
+    this.audio.levelUp();
+    this.ui.toast(msg, 'ok', 2600);
+  }
+
+  tryDashFor(bot) {
+    if (this.time < bot.abilityCd.q) return false;
+    if (bot.energy < ABILITIES.dash.cost) return false;
+    bot.energy -= ABILITIES.dash.cost;
+    bot.abilityCd.q = this.time + ABILITIES.dash.cooldown;
+    bot.dashUntil = this.time + 0.22;
+    const a = bot.aimAngle + Math.PI;
+    const res = this.world.move(bot.x, bot.y, bot.radius, Math.cos(a) * 170, Math.sin(a) * 170);
+    bot.x = res.x;
+    bot.y = res.y;
+    this.particles.burst(bot.x, bot.y, 6, { color: '#f59e0b', speed: 80, life: 0.3, size: 3 });
+    return true;
   }
 
   pointerWorld() {
@@ -371,22 +488,88 @@ export class Game {
     owner.cooldownAt = this.time + weapon.cooldown;
     owner.lastPvpAt = this.time;
     this.audio.shoot(weapon.id);
-    for (let i = 0; i < weapon.pellets; i++) {
-      const a = angle + rand(-weapon.spread, weapon.spread);
-      const b = this.spawnBullet(owner, weapon, a);
-      if (b) {
-        b.damage = weapon.damage * (isBot ? 0.9 : 1);
-        owner.vx -= Math.cos(a) * 6;
-        owner.vy -= Math.sin(a) * 6;
+    const overcharge = owner.overchargeUntil > this.time ? ABILITIES.overcharge.damageMul : 1;
+    const dmgMul = overcharge * (isBot ? 0.9 : 1);
+
+    if (weapon.kind === 'melee') {
+      this.meleeAttack(owner, angle, weapon, dmgMul);
+    } else {
+      const pellets = weapon.pellets || 1;
+      for (let i = 0; i < pellets; i++) {
+        const a = angle + rand(-weapon.spread, weapon.spread);
+        const b = this.spawnBullet(owner, weapon, a);
+        if (b) {
+          b.damage = weapon.damage * dmgMul;
+          b.slow = weapon.slow || 0;
+          owner.vx -= Math.cos(a) * 6;
+          owner.vy -= Math.sin(a) * 6;
+        }
       }
     }
-    if (!isBot) this.camera.addShake(weapon.id === 'rail' ? 0.28 : 0.1);
+    if (!isBot) {
+      const shake = weapon.kind === 'melee' ? 0.18 : weapon.id === 'rail' ? 0.28 : weapon.id === 'grenade' ? 0.22 : 0.1;
+      this.camera.addShake(shake);
+    }
     this.particles.burst(
       owner.x + Math.cos(angle) * 30,
       owner.y + Math.sin(angle) * 30,
-      3,
+      weapon.kind === 'melee' ? 8 : 3,
       { color: weapon.color, speed: 90, life: 0.18, size: 2.5, angle },
     );
+  }
+
+  meleeAttack(owner, angle, weapon, dmgMul) {
+    const reach = weapon.range;
+    const halfArc = (weapon.arc || 1) / 2;
+    let hits = 0;
+    for (const o of this.players) {
+      if (o === owner || !o.alive) continue;
+      const d = Math.hypot(o.x - owner.x, o.y - owner.y);
+      if (d > reach + o.radius) continue;
+      const a = Math.atan2(o.y - owner.y, o.x - owner.x);
+      let diff = Math.abs(((a - angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      if (diff > halfArc) continue;
+      const fake = {
+        x: o.x,
+        y: o.y,
+        damage: weapon.damage * dmgMul,
+        color: weapon.color,
+        radius: weapon.radius,
+        slow: weapon.slow || 0,
+      };
+      if (this.hitPlayer(o, fake, owner.id, owner.bot)) hits++;
+    }
+    // قوس بصري
+    for (let i = 0; i < 7; i++) {
+      const a = angle - halfArc + (weapon.arc / 6) * i;
+      this.particles.burst(owner.x + Math.cos(a) * reach * 0.7, owner.y + Math.sin(a) * reach * 0.7, 1, {
+        color: weapon.color,
+        speed: 30,
+        life: 0.22,
+        size: 4,
+      });
+    }
+    if (hits > 0 && owner === this.player) this.camera.addShake(0.2);
+  }
+
+  explode(x, y, radius, damage, color, slow, ownerId, ownerIsBot) {
+    this.particles.burst(x, y, 26, { color, speed: 240, life: 0.6, size: 5 });
+    this.camera.addShake(0.26);
+    for (const o of this.players) {
+      if (!o.alive || o.id === ownerId) continue;
+      const d = Math.hypot(o.x - x, o.y - y);
+      if (d > radius + o.radius) continue;
+      const falloff = 1 - clamp(d / (radius + o.radius), 0, 0.55);
+      const fake = {
+        x: o.x,
+        y: o.y,
+        damage: damage * falloff,
+        color,
+        radius: 6,
+        slow: slow || 0,
+      };
+      this.hitPlayer(o, fake, ownerId, ownerIsBot);
+    }
   }
 
   spawnBullet(owner, weapon, angle) {
@@ -394,7 +577,7 @@ export class Game {
     if (!b) return null;
     b.reset();
     b.id = ++this.bulletSeq;
-    b.owner = owner.isBot === undefined ? owner.id : owner.id;
+    b.owner = owner.id;
     b.ownerIsBot = !!owner.bot;
     b.x = owner.x + Math.cos(angle) * (owner.radius + 14);
     b.y = owner.y + Math.sin(angle) * (owner.radius + 14);
@@ -408,6 +591,12 @@ export class Game {
     b.radius = weapon.radius;
     b.color = weapon.color;
     b.knock = weapon.knock;
+    b.kind = weapon.kind || 'bolt';
+    b.pierce = weapon.pierce || 0;
+    b.chain = weapon.chain || 0;
+    b.chainRange = weapon.chainRange || 0;
+    b.aoe = weapon.aoe || 0;
+    b.slow = weapon.slow || 0;
     b.active = true;
     b.hitIds = new Set();
     return b;
@@ -422,6 +611,7 @@ export class Game {
       const sx = (b.vx * dt) / steps;
       const sy = (b.vy * dt) / steps;
       let dead = false;
+      let exploded = false;
       for (let s = 0; s < steps && !dead; s++) {
         b.x += sx;
         b.y += sy;
@@ -433,7 +623,12 @@ export class Game {
             b.y > w.y - b.radius &&
             b.y < w.y + w.h + b.radius
           ) {
-            this.particles.burst(b.x, b.y, 4, { color: b.color, speed: 90, life: 0.2, size: 2.2 });
+            if (b.kind === 'grenade') {
+              this.explode(b.x, b.y, b.aoe, b.damage, b.color, b.slow, b.owner, b.ownerIsBot);
+              exploded = true;
+            } else {
+              this.particles.burst(b.x, b.y, 4, { color: b.color, speed: 90, life: 0.2, size: 2.2 });
+            }
             dead = true;
             break;
           }
@@ -444,7 +639,21 @@ export class Game {
           const rr = o.radius + b.radius;
           if ((o.x - b.x) ** 2 + (o.y - b.y) ** 2 < rr * rr) {
             b.hitIds.add(o.id);
+            if (b.kind === 'grenade') {
+              b.x = o.x;
+              b.y = o.y;
+              this.explode(b.x, b.y, b.aoe, b.damage, b.color, b.slow, b.owner, b.ownerIsBot);
+              exploded = true;
+              dead = true;
+              break;
+            }
             const hit = this.hitPlayer(o, b, b.owner, b.ownerIsBot);
+            if (hit && b.chain > 0) this.chainBullet(b, o);
+            if (hit && b.pierce > 0) {
+              b.pierce--;
+              b.damage *= 0.75;
+              continue;
+            }
             if (hit) {
               dead = true;
               break;
@@ -453,8 +662,52 @@ export class Game {
         }
       }
       b.life -= dt;
-      if (b.life <= 0) dead = true;
+      if (b.life <= 0) {
+        if (b.kind === 'grenade' && !exploded) {
+          this.explode(b.x, b.y, b.aoe, b.damage, b.color, b.slow, b.owner, b.ownerIsBot);
+        }
+        dead = true;
+      }
       if (dead) b.active = false;
+    }
+  }
+
+  chainBullet(b, from) {
+    let remaining = b.chain;
+    let current = from;
+    const visited = new Set(b.hitIds);
+    while (remaining > 0) {
+      let best = null;
+      let bd = b.chainRange * b.chainRange;
+      for (const o of this.players) {
+        if (!o.alive || o.id === b.owner || visited.has(o.id)) continue;
+        const d = (o.x - current.x) ** 2 + (o.y - current.y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = o;
+        }
+      }
+      if (!best) break;
+      visited.add(best.id);
+      // برق مرئي بين الهدفين
+      const n = 6;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const jx = current.x + (best.x - current.x) * t + rand(-7, 7);
+        const jy = current.y + (best.y - current.y) * t + rand(-7, 7);
+        this.particles.burst(jx, jy, 1, { color: b.color, speed: 10, life: 0.18, size: 2.6 });
+      }
+      const fake = {
+        x: best.x,
+        y: best.y,
+        damage: b.damage * 0.62,
+        color: b.color,
+        radius: 4,
+        slow: b.slow || 0,
+      };
+      this.hitPlayer(best, fake, b.owner, b.ownerIsBot);
+      current = best;
+      remaining--;
     }
   }
 
@@ -465,17 +718,31 @@ export class Game {
       this.particles.burst(bullet.x, bullet.y, 4, { color: '#e2e8f0', speed: 60, life: 0.2 });
       return false;
     }
+    // اندفاع = تفادي قصير
+    if (victim.dashUntil > this.time) {
+      this.floating.add(victim.x, victim.y - 40, 'تفادي', '#22d3ee', 13);
+      return false;
+    }
     if (victim.isProtected(this.time)) {
       this.particles.burst(bullet.x, bullet.y, 6, { color: '#22d3ee', speed: 90, life: 0.25 });
       this.floating.add(victim.x, victim.y - 40, 'محمي', '#22d3ee', 13);
       return false;
     }
     const attacker = this.players.find((p) => p.id === attackerId);
-    victim.hp -= bullet.damage;
+    let dmg = bullet.damage;
+    if (victim.shieldUntil > this.time) {
+      dmg *= 1 - ABILITIES.shield.reduction;
+      this.particles.burst(bullet.x, bullet.y, 6, { color: '#22d3ee', speed: 110, life: 0.25 });
+      this.floating.add(victim.x, victim.y - 52, '🛡', '#22d3ee', 14);
+    }
+    if (bullet.slow && bullet.slow > 0) {
+      victim.slowUntil = Math.max(victim.slowUntil, this.time + bullet.slow);
+    }
+    victim.hp -= dmg;
     victim.lastHitAt = this.time;
     victim.lastPvpAt = this.time;
     if (attacker) attacker.lastPvpAt = this.time;
-    this.floating.add(victim.x, victim.y - 38, '-' + Math.round(bullet.damage), '#fca5a5', 15);
+    this.floating.add(victim.x, victim.y - 38, '-' + Math.round(dmg), '#fca5a5', 15);
     this.particles.burst(bullet.x, bullet.y, 8, {
       color: bullet.color,
       speed: 150,
@@ -591,8 +858,8 @@ export class Game {
       if (!b.bot) continue;
       b.updateCommon(dt, this.time);
       if (!b.alive) continue;
-      if (b.hp < 40 && this.time - b.lastHitAt > 5) {
-        // ينصح لاحقًا
+      if (b.hp < 45 && b.fightTarget && this.tryDashFor(b)) {
+        b.thinkAt = this.time + rand(0.6, 1.2);
       }
       if (this.time > b.thinkAt) {
         b.thinkAt = this.time + rand(1.2, 2.2);
@@ -704,7 +971,7 @@ export class Game {
       }
       return;
     }
-    const spd = b.speed || 220;
+    const spd = (b.speed || 220) * (b.slowUntil > this.time ? 0.5 : 1);
     b.vx = (dx / d) * spd;
     b.vy = (dy / d) * spd;
     const res = this.world.move(b.x, b.y, b.radius, b.vx * dt, b.vy * dt);
@@ -904,6 +1171,7 @@ export class Game {
       p.coins += base.coins;
       p.correct++;
       p.streak++;
+      p.energy = Math.min(p.energyMax, p.energy + 20);
       let bonus = 0;
       if (p.streak % REWARDS.streakEvery === 0) {
         bonus = REWARDS.streakBonusKp;
@@ -947,6 +1215,8 @@ export class Game {
         }`,
       });
     }
+    this.activeBox = null;
+    this.currentQuestion = null;
     this.saveProfile();
   }
 
@@ -1052,11 +1322,64 @@ export class Game {
   // ------------------------------------------------------------
   setWeapon(i) {
     const w = clamp(i, 0, WEAPONS.length - 1);
+    if (!this.isWeaponUnlocked(w)) {
+      this.hint('هذا السلاح مقفول — افتحه من المتجر 🛍️', 2200);
+      return;
+    }
     if (this.player.weapon === w) return;
     this.player.weapon = w;
     this.audio.ui();
     this.ui.updateWeapons();
     this.floating.add(this.player.x, this.player.y - 46, WEAPONS[w].name, WEAPONS[w].color, 13);
+  }
+
+  isWeaponUnlocked(i) {
+    const list = this.player.unlockedWeapons || [];
+    return list.includes(i);
+  }
+
+  buyWeapon(i) {
+    const w = WEAPONS[i];
+    if (!w) return;
+    if (this.isWeaponUnlocked(i)) {
+      this.setWeapon(i);
+      return;
+    }
+    if (this.player.coins < w.price) {
+      this.ui.toast(`محتاج ${w.price - this.player.coins} 🪙 إضافية لفتح ${w.name}`, 'warn');
+      return;
+    }
+    this.player.coins -= w.price;
+    this.player.unlockedWeapons.push(i);
+    this.setWeapon(i);
+    this.audio.levelUp();
+    this.particles.burst(this.player.x, this.player.y, 24, {
+      color: w.color,
+      speed: 180,
+      life: 0.7,
+      size: 4,
+    });
+    this.ui.toast(`🎉 فتحت ${w.name}!`, 'ok', 2600);
+    this.saveProfile();
+    this.ui.renderShop();
+  }
+
+  setKit(id) {
+    const kit = getKit(id);
+    const p = this.player;
+    if (!kit) return;
+    p.kit = kit.id;
+    p.avatar = { ...p.avatar, ...kit.avatar };
+    p.trailColor = (TRAILS[p.avatar.trail] || TRAILS[0]).color;
+    if (!this.isWeaponUnlocked(kit.weapon)) {
+      p.unlockedWeapons.push(kit.weapon);
+    }
+    p.weapon = kit.weapon;
+    p.abilityCd.f = 0;
+    this.ui.updateWeapons();
+    this.audio.ui();
+    this.saveProfile();
+    this.ui.toast(`تم اختيار ${kit.name} — ${ABILITIES[kit.ability].name}`, 'info', 2200);
   }
 
   say(text) {
@@ -1150,6 +1473,8 @@ export class Game {
       lpDay: p.lpDay,
       lastVictims: p.lastVictims,
       weapon: p.weapon,
+      kit: p.kit,
+      unlockedWeapons: [...(p.unlockedWeapons || [0, 1, 2])],
     };
   }
 
@@ -1215,6 +1540,11 @@ export class Game {
       zone,
       online: this.players.length,
       time: performance.now() / 1000,
+      energy: p.energy,
+      energyMax: p.energyMax,
+      cdQ: Math.max(0, p.abilityCd.q - this.time),
+      cdF: Math.max(0, p.abilityCd.f - this.time),
+      ability: ABILITIES[getKit(p.kit).ability] || ABILITIES.dash,
       arena: {
         active: this.arena.active,
         remaining: Math.max(0, this.arena.remaining),

@@ -10,6 +10,8 @@ import {
   OUTFITS,
   HATS,
   TRAILS,
+  KITS,
+  getKit,
   LOCAL_QUESTIONS,
 } from './game/config.js';
 import { drawPortrait } from './game/render.js';
@@ -33,6 +35,8 @@ const DEFAULT_PROFILE = {
   lpDay: '',
   lastVictims: {},
   weapon: 0,
+  kit: 'nova',
+  unlockedWeapons: [0, 1, 2],
 };
 
 const audio = new AudioFX();
@@ -48,11 +52,16 @@ function loadProfile() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PROFILE, avatar: { ...DEFAULT_AVATAR } };
     const data = JSON.parse(raw);
-    return {
+    const merged = {
       ...DEFAULT_PROFILE,
       ...data,
       avatar: { ...DEFAULT_AVATAR, ...(data.avatar || {}) },
     };
+    if (!Array.isArray(merged.unlockedWeapons) || !merged.unlockedWeapons.length) {
+      merged.unlockedWeapons = [0, 1, 2];
+    }
+    if (!KITS.some((k) => k.id === merged.kit)) merged.kit = 'nova';
+    return merged;
   } catch {
     return { ...DEFAULT_PROFILE, avatar: { ...DEFAULT_AVATAR } };
   }
@@ -211,11 +220,13 @@ function updateMenuText() {
   const stats = $('menu-stats');
   if (stats) {
     const lvl = levelFromXp(profile.xp || 0);
+    const kit = getKit(profile.kit);
     stats.innerHTML = `
       <span>🧠 <b>${Math.round(profile.lp || 0)}</b> LP</span>
       <span>🏦 <b>${Math.round(profile.bank || 0)}</b> KP</span>
       <span>⚔️ <b>${profile.kills || 0}</b></span>
-      <span>🎓 مستوى <b>${lvl}</b></span>`;
+      <span>🎓 مستوى <b>${lvl}</b></span>
+      <span class="kit-line">🎭 <b>${kit.name}</b> · ${kit.role}</span>`;
   }
   const pin = $('menu-pin');
   if (pin && profile.name && !pin.value) {
@@ -285,6 +296,10 @@ function quickPlay() {
     trail: randInt(0, TRAILS.length - 1),
   };
   profile.grade = 11;
+  const kit = KITS[randInt(0, KITS.length - 1)];
+  profile.kit = kit.id;
+  profile.weapon = kit.weapon;
+  if (!profile.unlockedWeapons.includes(kit.weapon)) profile.unlockedWeapons.push(kit.weapon);
   persistLocal();
   startGame();
 }

@@ -8,6 +8,7 @@ export class Input {
     this.fireHeld = false;
     this.interactPressed = false;
     this.weaponPressed = 0;
+    this.abilityPressed = { q: false, f: false };
     this.onKey = opts.onKey || (() => {});
     this.isTouch = matchMedia('(pointer: coarse)').matches;
     this.bind();
@@ -25,6 +26,8 @@ export class Input {
     this._blur = () => {
       this.keys.clear();
       this.fireHeld = false;
+      this.abilityPressed.q = false;
+      this.abilityPressed.f = false;
       this.stick.active = false;
       this.stick.x = 0;
       this.stick.y = 0;
@@ -124,6 +127,18 @@ export class Input {
       });
     }
 
+    // أزرار القدرات (لمس): Q اندفاع، F قدرة الشخصية
+    const bindAbilityBtn = (id, key) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.abilityPressed[key] = true;
+      });
+    };
+    bindAbilityBtn('btn-dash', 'q');
+    bindAbilityBtn('btn-ability', 'f');
+
     const sprint = document.getElementById('btn-sprint');
     if (sprint) {
       const on = (e) => {
@@ -205,7 +220,7 @@ export class Input {
       this.weaponPressed = 0;
       return w - 1;
     }
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 6; i++) {
       if (this.keys.has(String(i))) {
         const key = `w${i}`;
         if (!this._wLatch) this._wLatch = {};
@@ -218,6 +233,23 @@ export class Input {
       }
     }
     return -1;
+  }
+
+  consumeAbility(key) {
+    if (this.abilityPressed[key]) {
+      this.abilityPressed[key] = false;
+      return true;
+    }
+    if (this.keys.has(key)) {
+      if (!this._aLatch) this._aLatch = {};
+      if (!this._aLatch[key]) {
+        this._aLatch[key] = true;
+        return true;
+      }
+    } else if (this._aLatch) {
+      this._aLatch[key] = false;
+    }
+    return false;
   }
 
   dispose() {

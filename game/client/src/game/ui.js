@@ -1,5 +1,17 @@
 // واجهة المستخدم: HUD، النوافذ، السؤال، الشات، الإشعارات
-import { CHAT_PHRASES, DIFFICULTY, WEAPONS, SKIN_TONES, HAIRS, OUTFITS, HATS, TRAILS } from './config.js';
+import {
+  CHAT_PHRASES,
+  DIFFICULTY,
+  WEAPONS,
+  ABILITIES,
+  KITS,
+  getKit,
+  SKIN_TONES,
+  HAIRS,
+  OUTFITS,
+  HATS,
+  TRAILS,
+} from './config.js';
 import { fmt, clamp } from './utils.js';
 import { drawPortrait } from './render.js';
 
@@ -23,6 +35,13 @@ export class UI {
       level: $('hud-level'),
       xpBar: $('hud-xp-bar'),
       xpText: $('hud-xp-text'),
+      energyBar: $('hud-energy-bar'),
+      energyText: $('hud-energy-text'),
+      abilityBtn: $('btn-ability'),
+      dashBtn: $('btn-dash'),
+      dashCd: $('dash-cd'),
+      abilityCd: $('ability-cd'),
+      abilityIcon: $('ability-icon'),
       zone: $('hud-zone'),
       online: $('hud-online'),
       timer: $('hud-timer'),
@@ -101,11 +120,22 @@ export class UI {
       b.className = 'weapon-btn';
       b.dataset.weapon = String(i + 1);
       b.title = `${w.name} — ${w.desc}`;
-      b.innerHTML = `<span class="w-ico" style="color:${w.color}">${w.icon}</span><span class="w-key">${i + 1}</span>`;
+      b.innerHTML = `<span class="w-ico" style="color:${w.color}">${w.icon}</span><span class="w-key">${i + 1}</span><span class="w-lock">🔒</span>`;
       b.addEventListener('click', () => this.game.setWeapon(i));
       this.el.weapons.appendChild(b);
     });
     this.weaponButtons = [...this.el.weapons.querySelectorAll('.weapon-btn')];
+    this.updateWeapons();
+  }
+
+  updateWeapons() {
+    if (!this.weaponButtons) return;
+    const p = this.game.player;
+    const unlocked = p?.unlockedWeapons || [];
+    this.weaponButtons.forEach((b, i) => {
+      b.classList.toggle('active', i === p?.weapon);
+      b.classList.toggle('locked', !unlocked.includes(i));
+    });
   }
 
   buildChat() {
@@ -143,6 +173,21 @@ export class UI {
     const cur = p.xp - (state.xpBase || 0);
     el.xpBar.style.width = clamp((cur / Math.max(1, need)) * 100, 0, 100) + '%';
     el.xpText.textContent = `${Math.max(0, Math.floor(cur))} / ${need}`;
+    if (el.energyBar) {
+      const emax = state.energyMax || 100;
+      el.energyBar.style.width = clamp(((state.energy || 0) / emax) * 100, 0, 100) + '%';
+    }
+    if (el.energyText) el.energyText.textContent = Math.floor(state.energy || 0);
+    if (el.abilityIcon && state.ability) el.abilityIcon.textContent = state.ability.icon;
+    if (el.abilityBtn && state.ability) {
+      el.abilityBtn.title = `${state.ability.name} (F) — ${state.ability.desc}`;
+      el.abilityBtn.classList.toggle('ready', (state.cdF || 0) <= 0 && (state.energy || 0) >= state.ability.cost);
+    }
+    if (el.dashBtn) {
+      el.dashBtn.classList.toggle('ready', (state.cdQ || 0) <= 0 && (state.energy || 0) >= ABILITIES.dash.cost);
+    }
+    if (el.dashCd) el.dashCd.textContent = state.cdQ > 0.05 ? Math.ceil(state.cdQ) : '';
+    if (el.abilityCd) el.abilityCd.textContent = state.cdF > 0.05 ? Math.ceil(state.cdF) : '';
     el.zone.textContent = state.zone ? state.zone.name : 'الطرق الرقمية';
     el.online.textContent = `${state.online} متصل`;
     if (state.arena) {
@@ -152,9 +197,7 @@ export class UI {
       el.timer.classList.toggle('danger', state.arena.active);
     }
     if (el.portrait) drawPortrait(el.portrait, p.avatar, state.time, { ring: false });
-    if (this.weaponButtons) {
-      this.weaponButtons.forEach((b, i) => b.classList.toggle('active', i === p.weapon));
-    }
+    this.updateWeapons();
     el.net.textContent = state.online > 1 ? '🌐' : '✓';
     el.net.title = state.netLabel || '';
     el.interact.classList.toggle('hidden', !state.interact);
@@ -187,11 +230,6 @@ export class UI {
     setTimeout(() => row.classList.add('out'), 4200);
     setTimeout(() => row.remove(), 5000);
     while (t.children.length > 4) t.firstChild.remove();
-  }
-
-  updateWeapons() {
-    if (!this.weaponButtons) return;
-    this.weaponButtons.forEach((b, i) => b.classList.toggle('active', i === this.game.player.weapon));
   }
 
   // ---------------- السؤال ----------------
@@ -289,6 +327,8 @@ export class UI {
     this.quizTimer = null;
     this.el.quiz.classList.add('hidden');
     this.game.pauseForQuiz(false);
+    this.game.activeBox = null;
+    this.game.currentQuestion = null;
   }
 
   // ---------------- النوافذ ----------------
@@ -350,6 +390,7 @@ export class UI {
 
   // ---------------- محتوى النوافذ ----------------
   renderCustomize() {
+    clearInterval(this._customT);
     const p = this.game.player;
     const av = p.avatar;
     const rows = [
@@ -359,6 +400,17 @@ export class UI {
       { key: 'hat', title: 'القبعة', items: HATS, type: 'hat' },
       { key: 'trail', title: 'أثر الحركة', items: TRAILS, type: 'trail' },
     ];
+    const kitHtml = `
+      <div class="custom-row kit-row">
+        <div class="custom-label">الشخصية (Kit)</div>
+        <div class="custom-opts kit-opts">
+          ${KITS.map(
+            (k) => `<button class="kit-card ${p.kit === k.id ? 'on' : ''}" data-kit="${k.id}" title="${escapeHtml(k.desc)}">
+              <b>${k.name}</b><span>${k.role}</span><em>${ABILITIES[k.ability].icon} ${ABILITIES[k.ability].name}</em>
+            </button>`,
+          ).join('')}
+        </div>
+      </div>`;
     const html = `
       <div class="custom-wrap">
         <div class="custom-preview">
@@ -367,6 +419,7 @@ export class UI {
           <div class="custom-sub">مستوى ${p.level} · ${fmt(p.lp)} LP</div>
         </div>
         <div class="custom-controls">
+          ${kitHtml}
           ${rows
             .map(
               (r) => `
@@ -397,6 +450,12 @@ export class UI {
     this.openPanel('تخصيص الشخصية', html, {
       mode: 'custom',
       onMount: (body) => {
+        body.querySelectorAll('[data-kit]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.setKit(b.dataset.kit);
+            this.renderCustomize();
+          });
+        });
         const cv = body.querySelector('#custom-portrait');
         const redraw = () => {
           if (cv) drawPortrait(cv, p.avatar, performance.now() / 1000);
@@ -424,35 +483,54 @@ export class UI {
 
   renderShop() {
     const p = this.game.player;
+    const unlocked = p.unlockedWeapons || [];
+    const weaponCards = WEAPONS.map((w, i) => {
+      const owned = unlocked.includes(i);
+      const active = p.weapon === i;
+      return `
+        <button class="shop-item weapon-shop ${owned ? 'owned' : ''} ${active ? 'active' : ''}" data-buy="${i}">
+          <i style="background:${w.color};color:#04121a">${w.icon}</i>
+          <b>${w.name}</b>
+          <span class="w-stat">${w.damage} ضرر · ${w.cooldown}ث${w.pierce ? ' · اختراق' : ''}${w.chain ? ' · سلسلة' : ''}</span>
+          <span class="price">${owned ? (active ? 'مجهّز ✓' : 'مملوك') : w.price + ' 🪙'}</span>
+        </button>`;
+    }).join('');
+    const outfitCards = OUTFITS.slice(0, 8)
+      .map(
+        (o) => `
+        <div class="shop-item">
+          <i style="background:${o.color}"></i>
+          <b>لبس ${o.name}</b>
+          <span class="price">مملوك</span>
+        </div>`,
+      )
+      .join('');
+    const hatCards = HATS.slice(1, 6)
+      .map(
+        (h) => `
+        <div class="shop-item">
+          <i class="hat-demo" style="background:${h.color}"></i>
+          <b>${h.name}</b>
+          <span class="price">مملوك</span>
+        </div>`,
+      )
+      .join('');
     const html = `
       <div class="shop-head">رصيدك: <b>${fmt(p.coins)}</b> 🪙 &nbsp;·&nbsp; نقاط البنك: <b>${fmt(p.bank)}</b> KP</div>
-      <p class="muted">في النسخة التجريبية كل قطع التخصيص مفتوحة مجانًا. المتجر الحقيقي هيفتح بالعملات بعد ربط الحساب.</p>
-      <div class="shop-grid">
-        ${OUTFITS.slice(0, 6)
-          .map(
-            (o, i) => `
-          <div class="shop-item">
-            <i style="background:${o.color}"></i>
-            <b>لبس ${o.name}</b>
-            <span class="price">${i === 0 ? 'مملوك' : 'مجانًا'}</span>
-          </div>`,
-          )
-          .join('')}
-        ${HATS.slice(1, 5)
-          .map(
-            (h) => `
-          <div class="shop-item">
-            <i class="hat-demo" style="background:${h.color}"></i>
-            <b>${h.name}</b>
-            <span class="price">مجانًا</span>
-          </div>`,
-          )
-          .join('')}
-      </div>
+      <div class="shop-section-title">الأسلحة — كل سلاح له دور وقدرة مختلفة</div>
+      <div class="shop-grid weapons-grid">${weaponCards}</div>
+      <div class="shop-section-title">أزياء وقبعات</div>
+      <div class="shop-grid">${outfitCards}${hatCards}</div>
       <button class="primary wide" id="shop-custom">افتح التخصيص</button>
-      <p class="tiny muted">الأسلحة مش بتُشترى — بتتفتح بالمستوى. البنك آمن ولا يمكن سرقته.</p>`;
-    this.openPanel('متجر اللبس', html, {
+      <p class="tiny muted">بلازما وشوتجن وقناص مجانية. القفاز والقاذف والقوس الكهربي تُفتح بالكوينز. البنك آمن ولا يمكن سرقته.</p>`;
+    this.openPanel('متجر الأسلحة والأزياء', html, {
       onMount: (body) => {
+        body.querySelectorAll('[data-buy]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.audio.ui();
+            this.game.buyWeapon(Number(b.dataset.buy));
+          });
+        });
         const b = body.querySelector('#shop-custom');
         if (b) b.addEventListener('click', () => this.renderCustomize());
       },
@@ -488,7 +566,9 @@ export class UI {
         <div class="help-card"><b>التصويب والقتال</b><p>الماوس + كليك، أو زر الإطلاق. المسافة أيضًا تطلق.</p></div>
         <div class="help-card"><b>فتح صندوق</b><p>اقترب من الصندوق واضغط E أو زر التفاعل.</p></div>
         <div class="help-card"><b>البنك</b><p>قف عند البنك في الساحة الآمنة واضغط E لإيداع KP.</p></div>
-        <div class="help-card"><b>الأسلحة</b><p>1 / 2 / 3 للتبديل بين بلازما وشوتجن وقناص.</p></div>
+        <div class="help-card"><b>الأسلحة</b><p>1–6 للتبديل: بلازما، شوتجن، قناص، قفاز صاعق، قاذف لزوج، قوس كهربي. الأسلحة 4–6 تُفتح من المتجر.</p></div>
+        <div class="help-card"><b>القدرات</b><p>Q = اندفاع سريع (تفادي). F = قدرة شخصيتك (درع / شفاء / شحن زائد / تباطؤ). تستهلك طاقة ⚡.</p></div>
+        <div class="help-card"><b>الطاقة</b><p>تتجدد تلقائيًا، وكل إجابة صحيحة تمنحك +20 طاقة.</p></div>
         <div class="help-card"><b>الحماية</b><p>أول 5 دقايق ولحد مستوى 5 مش هتتأذى. بعد القتل 3 ثواني مناعة.</p></div>
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
