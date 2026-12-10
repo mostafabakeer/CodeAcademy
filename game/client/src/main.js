@@ -12,6 +12,11 @@ import {
   TRAILS,
   KITS,
   getKit,
+  ABILITIES,
+  FREE_WEAPONS,
+  FREE_OUTFITS,
+  FREE_ABILITY,
+  TIERS,
   LOCAL_QUESTIONS,
 } from './game/config.js';
 import { drawPortrait } from './game/render.js';
@@ -36,7 +41,11 @@ const DEFAULT_PROFILE = {
   lastVictims: {},
   weapon: 0,
   kit: 'nova',
-  unlockedWeapons: [0, 1, 2],
+  abilityId: FREE_ABILITY,
+  unlockedWeapons: [...FREE_WEAPONS],
+  unlockedKits: ['nova'],
+  unlockedOutfits: [...FREE_OUTFITS],
+  unlockedAbilities: [FREE_ABILITY],
 };
 
 const audio = new AudioFX();
@@ -57,10 +66,51 @@ function loadProfile() {
       ...data,
       avatar: { ...DEFAULT_AVATAR, ...(data.avatar || {}) },
     };
-    if (!Array.isArray(merged.unlockedWeapons) || !merged.unlockedWeapons.length) {
-      merged.unlockedWeapons = [0, 1, 2];
+    const validWeapon = (i) => Number.isInteger(i) && i >= 0 && i < 6;
+    merged.unlockedWeapons = Array.isArray(data.unlockedWeapons)
+      ? data.unlockedWeapons.filter(validWeapon)
+      : [...FREE_WEAPONS];
+    for (const free of FREE_WEAPONS) {
+      if (!merged.unlockedWeapons.includes(free)) merged.unlockedWeapons.push(free);
     }
-    if (!KITS.some((k) => k.id === merged.kit)) merged.kit = 'nova';
+    const oldKits = !Array.isArray(data.unlockedKits);
+    merged.unlockedKits = Array.isArray(data.unlockedKits)
+      ? data.unlockedKits.filter((id) => KITS.some((k) => k.id === id))
+      : ['nova'];
+    if (!merged.unlockedKits.includes('nova')) merged.unlockedKits.push('nova');
+    if (oldKits && KITS.some((k) => k.id === data.kit) && !merged.unlockedKits.includes(data.kit)) {
+      merged.unlockedKits.push(data.kit);
+    }
+    if (!merged.unlockedKits.includes(merged.kit)) merged.kit = 'nova';
+    const oldOutfits = !Array.isArray(data.unlockedOutfits);
+    merged.unlockedOutfits = Array.isArray(data.unlockedOutfits)
+      ? data.unlockedOutfits.filter((i) => Number.isInteger(i) && i >= 0 && i < OUTFITS.length)
+      : [...FREE_OUTFITS];
+    for (const free of FREE_OUTFITS) {
+      if (!merged.unlockedOutfits.includes(free)) merged.unlockedOutfits.push(free);
+    }
+    if (oldOutfits && Number.isInteger(merged.avatar.outfit) && !merged.unlockedOutfits.includes(merged.avatar.outfit)) {
+      merged.unlockedOutfits.push(merged.avatar.outfit);
+    }
+    if (!merged.unlockedOutfits.includes(merged.avatar.outfit)) merged.avatar.outfit = FREE_OUTFITS[0];
+    const oldAbilities = !Array.isArray(data.unlockedAbilities);
+    merged.unlockedAbilities = Array.isArray(data.unlockedAbilities)
+      ? data.unlockedAbilities.filter((id) => ABILITIES[id] && id !== 'dash')
+      : [];
+    if (!merged.unlockedAbilities.length) merged.unlockedAbilities.push(FREE_ABILITY);
+    if (!merged.unlockedAbilities.includes(FREE_ABILITY)) merged.unlockedAbilities.push(FREE_ABILITY);
+    if (oldAbilities) {
+      const kitAbility = getKit(merged.kit).ability;
+      if (ABILITIES[kitAbility] && kitAbility !== 'dash' && !merged.unlockedAbilities.includes(kitAbility)) {
+        merged.unlockedAbilities.push(kitAbility);
+      }
+      merged.abilityId = kitAbility;
+    }
+    if (!merged.unlockedAbilities.includes(merged.abilityId)) {
+      merged.abilityId = merged.unlockedAbilities.includes(getKit(merged.kit).ability)
+        ? getKit(merged.kit).ability
+        : FREE_ABILITY;
+    }
     return merged;
   } catch {
     return { ...DEFAULT_PROFILE, avatar: { ...DEFAULT_AVATAR } };
@@ -172,7 +222,9 @@ const CUSTOM_GROUPS = [
 function buildMenuCustom() {
   const host = $('menu-custom');
   if (!host) return;
+  const note = $('menu-custom-note');
   host.innerHTML = '';
+  if (note) note.textContent = '';
   for (const g of CUSTOM_GROUPS) {
     const wrap = document.createElement('div');
     wrap.className = 'custom-group';
@@ -183,8 +235,9 @@ function buildMenuCustom() {
     row.className = 'swatch-row';
     g.items.forEach((it, i) => {
       const b = document.createElement('button');
-      b.className = 'swatch' + (profile.avatar[g.key] === i ? ' on' : '');
-      b.title = it.name;
+      const owned = g.key !== 'outfit' || profile.unlockedOutfits.includes(i);
+      b.className = 'swatch' + (profile.avatar[g.key] === i ? ' on' : '') + (owned ? '' : ' locked');
+      b.title = owned ? it.name : `${it.name} — مقفول بـ ${it.price} كوينز`;
       b.dataset.key = g.key;
       b.dataset.value = String(i);
       if (g.kind === 'hat') {
@@ -198,10 +251,29 @@ function buildMenuCustom() {
         if (g.kind === 'hair') ic.style.borderRadius = '50% 50% 20% 20%';
         b.appendChild(ic);
       }
+      if (!owned) {
+        const lock = document.createElement('em');
+        lock.className = 'lock-badge';
+        lock.textContent = `🔒${it.price}`;
+        b.appendChild(lock);
+      }
       b.addEventListener('click', () => {
+        if (!owned) {
+          const buy = confirm(`شراء «${it.name}» بـ ${it.price} كوينز؟\nرصيدك الحالي: ${Math.round(profile.coins)} كوينز`);
+          if (!buy) return;
+          if (profile.coins < it.price) {
+            if (note) note.textContent = `محتاج ${it.price - Math.round(profile.coins)} كوينز إضافية. اجمع من الإجابات الصحيحة في العالم.`;
+            audio.wrong();
+            return;
+          }
+          profile.coins -= it.price;
+          profile.unlockedOutfits.push(i);
+          audio.levelUp();
+        } else {
+          audio.ui();
+        }
         profile.avatar[g.key] = i;
         persistLocal();
-        audio.ui();
         buildMenuCustom();
         updateMenuText();
       });
@@ -221,12 +293,15 @@ function updateMenuText() {
   if (stats) {
     const lvl = levelFromXp(profile.xp || 0);
     const kit = getKit(profile.kit);
+    const power = ABILITIES[profile.abilityId] || ABILITIES[FREE_ABILITY];
     stats.innerHTML = `
       <span>🧠 <b>${Math.round(profile.lp || 0)}</b> LP</span>
       <span>🏦 <b>${Math.round(profile.bank || 0)}</b> KP</span>
+      <span>كوينز <b>${Math.round(profile.coins || 0)}</b></span>
       <span>⚔️ <b>${profile.kills || 0}</b></span>
       <span>🎓 مستوى <b>${lvl}</b></span>
-      <span class="kit-line">🎭 <b>${kit.name}</b> · ${kit.role}</span>`;
+      <span class="kit-line">🎭 <b>${kit.name}</b> · ${kit.role}</span>
+      <span class="kit-line">${power.icon} <b>${power.name}</b></span>`;
   }
   const pin = $('menu-pin');
   if (pin && profile.name && !pin.value) {
@@ -288,18 +363,21 @@ function enterWorld() {
 function quickPlay() {
   const names = ['طالب_كود', 'مستكشف', 'مبرمج_صغير', 'نور', 'آدم', 'سلمى', 'يوسف', 'مريم'];
   profile.name = names[randInt(0, names.length - 1)] + randInt(1, 99);
+  const outfits = profile.unlockedOutfits.length ? profile.unlockedOutfits : [...FREE_OUTFITS];
   profile.avatar = {
     skin: randInt(0, SKIN_TONES.length - 1),
     hair: randInt(0, HAIRS.length - 1),
-    outfit: randInt(0, OUTFITS.length - 1),
+    outfit: outfits[randInt(0, outfits.length - 1)],
     hat: randInt(0, HATS.length - 1),
     trail: randInt(0, TRAILS.length - 1),
   };
   profile.grade = 11;
-  const kit = KITS[randInt(0, KITS.length - 1)];
+  const kits = profile.unlockedKits.length ? profile.unlockedKits : ['nova'];
+  const kit = getKit(kits[randInt(0, kits.length - 1)]);
   profile.kit = kit.id;
-  profile.weapon = kit.weapon;
-  if (!profile.unlockedWeapons.includes(kit.weapon)) profile.unlockedWeapons.push(kit.weapon);
+  profile.weapon = profile.unlockedWeapons.includes(kit.weapon)
+    ? kit.weapon
+    : profile.unlockedWeapons[randInt(0, profile.unlockedWeapons.length - 1)] || FREE_WEAPONS[0];
   persistLocal();
   startGame();
 }
@@ -352,10 +430,11 @@ function init() {
   $('menu-enter').addEventListener('click', enterWorld);
   $('menu-quick').addEventListener('click', quickPlay);
   $('menu-random').addEventListener('click', () => {
+    const outfits = profile.unlockedOutfits.length ? profile.unlockedOutfits : [...FREE_OUTFITS];
     profile.avatar = {
       skin: randInt(0, SKIN_TONES.length - 1),
       hair: randInt(0, HAIRS.length - 1),
-      outfit: randInt(0, OUTFITS.length - 1),
+      outfit: outfits[randInt(0, outfits.length - 1)],
       hat: randInt(0, HATS.length - 1),
       trail: randInt(0, TRAILS.length - 1),
     };

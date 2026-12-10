@@ -16,6 +16,9 @@ import {
   OUTFITS,
   HATS,
   TRAILS,
+  FREE_WEAPONS,
+  FREE_OUTFITS,
+  FREE_ABILITY,
 } from './config.js';
 import { World, createBoxes, ARENA_CENTER } from './world.js';
 import {
@@ -78,18 +81,44 @@ export class Game {
     const today = new Date().toISOString().slice(0, 10);
     const savedKit = profile.kit && KITS.some((k) => k.id === profile.kit) ? profile.kit : 'nova';
     const starterKit = getKit(savedKit);
+    const unlockedKits = Array.isArray(profile.unlockedKits)
+      ? profile.unlockedKits.filter((id) => KITS.some((k) => k.id === id))
+      : ['nova'];
+    if (!unlockedKits.includes('nova')) unlockedKits.push('nova');
+    if (!unlockedKits.includes(savedKit)) unlockedKits.push(savedKit);
     const unlocked = Array.isArray(profile.unlockedWeapons)
       ? profile.unlockedWeapons.filter((i) => Number.isInteger(i) && i >= 0 && i < WEAPONS.length)
-      : [0, 1, 2];
-    for (const free of [0, 1, 2]) if (!unlocked.includes(free)) unlocked.push(free);
-    const startWeapon = Number.isInteger(profile.weapon)
-      ? clamp(profile.weapon, 0, WEAPONS.length - 1)
-      : starterKit.weapon;
-    if (!unlocked.includes(startWeapon)) unlocked.push(startWeapon);
+      : [...FREE_WEAPONS];
+    for (const free of FREE_WEAPONS) if (!unlocked.includes(free)) unlocked.push(free);
+    const startWeapon =
+      Number.isInteger(profile.weapon) && unlocked.includes(profile.weapon)
+        ? profile.weapon
+        : unlocked.includes(starterKit.weapon)
+          ? starterKit.weapon
+          : FREE_WEAPONS[0];
+    const unlockedOutfits = Array.isArray(profile.unlockedOutfits)
+      ? profile.unlockedOutfits.filter((i) => Number.isInteger(i) && i >= 0 && i < OUTFITS.length)
+      : [...FREE_OUTFITS];
+    for (const free of FREE_OUTFITS) if (!unlockedOutfits.includes(free)) unlockedOutfits.push(free);
+    const avatar = { ...(profile.avatar || {}) };
+    if (!unlockedOutfits.includes(avatar.outfit)) avatar.outfit = FREE_OUTFITS[0];
+    const unlockedAbilities = Array.isArray(profile.unlockedAbilities)
+      ? profile.unlockedAbilities.filter((id) => ABILITIES[id] && id !== 'dash')
+      : [starterKit.ability, FREE_ABILITY].filter((id) => ABILITIES[id] && id !== 'dash');
+    if (!unlockedAbilities.length) unlockedAbilities.push(FREE_ABILITY);
+    if (!unlockedAbilities.includes(FREE_ABILITY)) unlockedAbilities.push(FREE_ABILITY);
+    if (!Array.isArray(profile.unlockedKits)) {
+      if (!unlockedOutfits.includes(starterKit.avatar.outfit)) unlockedOutfits.push(starterKit.avatar.outfit);
+      if (!unlockedAbilities.includes(starterKit.ability)) unlockedAbilities.push(starterKit.ability);
+    }
+    let abilityId = profile.abilityId;
+    if (!abilityId || abilityId === 'dash' || !unlockedAbilities.includes(abilityId)) {
+      abilityId = unlockedAbilities.includes(starterKit.ability) ? starterKit.ability : FREE_ABILITY;
+    }
     this.player = new Player({
       id: 'me',
       name: profile.name || 'طالب',
-      avatar: profile.avatar,
+      avatar,
       lp: profile.lp || 0,
       kp: 0,
       bank: profile.bank || 0,
@@ -106,10 +135,14 @@ export class Game {
       lastVictims: profile.lastVictims || {},
       kit: starterKit.id,
       weapon: startWeapon,
+      abilityId,
       x: SPAWN_POINT.x,
       y: SPAWN_POINT.y,
     });
     this.player.unlockedWeapons = unlocked;
+    this.player.unlockedKits = [...new Set(unlockedKits)];
+    this.player.unlockedOutfits = [...new Set(unlockedOutfits)];
+    this.player.unlockedAbilities = [...new Set(unlockedAbilities)];
     this.player.level = levelFromXp(this.player.xp);
     this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
     this.player.boxCooldownUntil = 0;
@@ -382,8 +415,7 @@ export class Game {
   useAbility() {
     const p = this.player;
     if (!p.alive) return;
-    const kit = getKit(p.kit);
-    const ab = ABILITIES[kit.ability] || ABILITIES.dash;
+    const ab = ABILITIES[p.abilityId] || ABILITIES[FREE_ABILITY] || ABILITIES.dash;
     if (this.time < p.abilityCd.f) return;
     if (ab.id === 'heal' && p.hp >= p.maxHp - 0.5) {
       this.hint('صحتك كاملة بالفعل ✚', 1500);
@@ -1190,9 +1222,9 @@ export class Game {
       this.audio.correct();
       this.particles.burst(box.x, box.y, 24, { color: '#10b981', speed: 190, life: 0.7, size: 4 });
       this.floating.add(box.x, box.y - 40, `+${base.kp} KP`, '#10b981', 17);
-      this.floating.add(box.x, box.y - 64, `+${base.coins} 🪙`, '#fbbf24', 14);
+      this.floating.add(box.x, box.y - 64, `+${base.coins} كوينز`, '#fbbf24', 14);
       p.boxCooldownUntil = this.time + 1;
-      const rewardText = `+${lp} LP · +${base.kp + bonus} KP · +${base.coins} 🪙 · +${base.xp} XP${
+      const rewardText = `+${lp} LP · +${base.kp + bonus} KP · +${base.coins} كوينز · +${base.xp} XP${
         bonus ? ` · مكافأة سلسلة +${bonus} KP` : ''
       }${lp < base.lp ? ' · وصلت سقف LP اليومي' : ''}`;
       this.ui.quizResult(true, {
@@ -1301,7 +1333,7 @@ export class Game {
         winner.level = winner.levelNow;
         winner.kills++;
         this.ui.toast(
-          `🏆 فزت بالحلبة! +${kp} KP و ${REWARDS.arenaWinCoins} 🪙`,
+          `🏆 فزت بالحلبة! +${kp} KP و ${REWARDS.arenaWinCoins} كوينز`,
           'ok',
           5000,
         );
@@ -1343,10 +1375,11 @@ export class Game {
     if (!w) return;
     if (this.isWeaponUnlocked(i)) {
       this.setWeapon(i);
+      this.ui.refreshShop();
       return;
     }
     if (this.player.coins < w.price) {
-      this.ui.toast(`محتاج ${w.price - this.player.coins} 🪙 إضافية لفتح ${w.name}`, 'warn');
+      this.ui.toast(`محتاج ${w.price - this.player.coins} كوينز إضافية لفتح ${w.name}`, 'warn');
       return;
     }
     this.player.coins -= w.price;
@@ -1361,25 +1394,161 @@ export class Game {
     });
     this.ui.toast(`🎉 فتحت ${w.name}!`, 'ok', 2600);
     this.saveProfile();
-    this.ui.renderShop();
+    this.ui.refreshShop();
+  }
+
+  isOutfitUnlocked(i) {
+    return (this.player.unlockedOutfits || []).includes(i);
+  }
+
+  equipOutfit(i) {
+    const outfit = OUTFITS[i];
+    if (!outfit) return;
+    if (!this.isOutfitUnlocked(i)) {
+      this.buyOutfit(i);
+      return;
+    }
+    this.player.avatar.outfit = i;
+    this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
+    this.audio.ui();
+    this.saveProfile();
+    this.ui.refreshCustomize();
+    this.ui.refreshShop();
+  }
+
+  buyOutfit(i) {
+    const outfit = OUTFITS[i];
+    if (!outfit) return;
+    if (this.isOutfitUnlocked(i)) {
+      this.equipOutfit(i);
+      return;
+    }
+    if (this.player.coins < outfit.price) {
+      this.ui.toast(`محتاج ${outfit.price - this.player.coins} كوينز إضافية لفتح «${outfit.name}»`, 'warn');
+      return;
+    }
+    this.player.coins -= outfit.price;
+    this.player.unlockedOutfits.push(i);
+    this.player.avatar.outfit = i;
+    this.audio.levelUp();
+    this.particles.burst(this.player.x, this.player.y, 20, {
+      color: outfit.color,
+      speed: 160,
+      life: 0.6,
+      size: 4,
+    });
+    this.ui.toast(`🎉 اشتريت زيّ «${outfit.name}»!`, 'ok', 2600);
+    this.saveProfile();
+    this.ui.refreshCustomize();
+    this.ui.refreshShop();
+  }
+
+  isKitUnlocked(id) {
+    return (this.player.unlockedKits || []).includes(id);
   }
 
   setKit(id) {
     const kit = getKit(id);
     const p = this.player;
     if (!kit) return;
+    if (!this.isKitUnlocked(kit.id)) {
+      this.buyKit(kit.id);
+      return;
+    }
     p.kit = kit.id;
     p.avatar = { ...p.avatar, ...kit.avatar };
+    if (!this.isOutfitUnlocked(p.avatar.outfit)) p.avatar.outfit = FREE_OUTFITS[0];
     p.trailColor = (TRAILS[p.avatar.trail] || TRAILS[0]).color;
-    if (!this.isWeaponUnlocked(kit.weapon)) {
-      p.unlockedWeapons.push(kit.weapon);
-    }
-    p.weapon = kit.weapon;
     p.abilityCd.f = 0;
+    if (this.isAbilityUnlocked(kit.ability)) p.abilityId = kit.ability;
+    if (this.isWeaponUnlocked(kit.weapon)) {
+      p.weapon = kit.weapon;
+    }
     this.ui.updateWeapons();
     this.audio.ui();
     this.saveProfile();
-    this.ui.toast(`تم اختيار ${kit.name} — ${ABILITIES[kit.ability].name}`, 'info', 2200);
+    const abilityName = ABILITIES[kit.ability] ? ABILITIES[kit.ability].name : '';
+    const weaponNote = this.isWeaponUnlocked(kit.weapon) ? '' : ' — سلاحها المفضل يُفتح من المتجر';
+    this.ui.toast(`تم اختيار ${kit.name}${abilityName ? ' — ' + abilityName : ''}${weaponNote}`, 'info', 2600);
+    this.ui.refreshCustomize();
+    this.ui.refreshShop();
+  }
+
+  buyKit(id) {
+    const kit = getKit(id);
+    if (!kit) return;
+    if (this.isKitUnlocked(kit.id)) {
+      this.setKit(kit.id);
+      return;
+    }
+    if (this.player.coins < kit.price) {
+      this.ui.toast(`محتاج ${kit.price - this.player.coins} كوينز إضافية لفتح ${kit.name}`, 'warn');
+      return;
+    }
+    this.player.coins -= kit.price;
+    this.player.unlockedKits.push(kit.id);
+    if (!this.player.unlockedAbilities.includes(kit.ability)) {
+      this.player.unlockedAbilities.push(kit.ability);
+    }
+    if (!this.player.unlockedOutfits.includes(kit.avatar.outfit)) {
+      this.player.unlockedOutfits.push(kit.avatar.outfit);
+    }
+    this.audio.levelUp();
+    this.particles.burst(this.player.x, this.player.y, 26, {
+      color: kit.color,
+      speed: 190,
+      life: 0.7,
+      size: 4,
+    });
+    this.setKit(kit.id);
+    this.ui.toast(`🎉 فتحت الشخصية ${kit.name} وقوتها!`, 'ok', 2600);
+    this.saveProfile();
+  }
+
+  isAbilityUnlocked(id) {
+    return (this.player.unlockedAbilities || []).includes(id);
+  }
+
+  setAbility(id) {
+    const ab = ABILITIES[id];
+    const p = this.player;
+    if (!ab || id === 'dash') return;
+    if (!this.isAbilityUnlocked(id)) {
+      this.buyAbility(id);
+      return;
+    }
+    p.abilityId = id;
+    p.abilityCd.f = 0;
+    this.audio.ui();
+    this.saveProfile();
+    this.ui.toast(`تم تجهيز قدرة ${ab.name}`, 'info', 2200);
+    this.ui.refreshCustomize();
+    this.ui.refreshShop();
+  }
+
+  buyAbility(id) {
+    const ab = ABILITIES[id];
+    if (!ab || id === 'dash') return;
+    if (this.isAbilityUnlocked(id)) {
+      this.setAbility(id);
+      return;
+    }
+    if (this.player.coins < ab.price) {
+      this.ui.toast(`محتاج ${ab.price - this.player.coins} كوينز إضافية لفتح ${ab.name}`, 'warn');
+      return;
+    }
+    this.player.coins -= ab.price;
+    this.player.unlockedAbilities.push(id);
+    this.audio.levelUp();
+    this.particles.burst(this.player.x, this.player.y, 24, {
+      color: '#a855f7',
+      speed: 170,
+      life: 0.7,
+      size: 4,
+    });
+    this.setAbility(id);
+    this.ui.toast(`🎉 فتحت القدرة ${ab.name}!`, 'ok', 2600);
+    this.saveProfile();
   }
 
   say(text) {
@@ -1474,7 +1643,11 @@ export class Game {
       lastVictims: p.lastVictims,
       weapon: p.weapon,
       kit: p.kit,
-      unlockedWeapons: [...(p.unlockedWeapons || [0, 1, 2])],
+      abilityId: p.abilityId,
+      unlockedWeapons: [...(p.unlockedWeapons || FREE_WEAPONS)],
+      unlockedKits: [...(p.unlockedKits || ['nova'])],
+      unlockedOutfits: [...(p.unlockedOutfits || FREE_OUTFITS)],
+      unlockedAbilities: [...(p.unlockedAbilities || [FREE_ABILITY])],
     };
   }
 
@@ -1544,7 +1717,7 @@ export class Game {
       energyMax: p.energyMax,
       cdQ: Math.max(0, p.abilityCd.q - this.time),
       cdF: Math.max(0, p.abilityCd.f - this.time),
-      ability: ABILITIES[getKit(p.kit).ability] || ABILITIES.dash,
+      ability: ABILITIES[p.abilityId] || ABILITIES[FREE_ABILITY] || ABILITIES.dash,
       arena: {
         active: this.arena.active,
         remaining: Math.max(0, this.arena.remaining),

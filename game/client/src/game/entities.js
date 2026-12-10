@@ -58,6 +58,10 @@ export class Player {
     this.lpDay = opts.lpDay || '';
     this.lastVictims = opts.lastVictims || {};
     this.kit = opts.kit || 'nova';
+    this.abilityId = opts.abilityId || 'overcharge';
+    this.unlockedKits = opts.unlockedKits || ['nova'];
+    this.unlockedAbilities = opts.unlockedAbilities || ['overcharge'];
+    this.unlockedOutfits = opts.unlockedOutfits || [0, 1];
     this.energy = opts.energy ?? 100;
     this.energyMax = opts.energyMax ?? 100;
     this.abilityCd = { q: 0, f: 0 };

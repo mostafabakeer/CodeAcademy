@@ -2,9 +2,22 @@
 // عالم دكتور كود — إعدادات اللعبة والبيانات الثابتة
 // ============================================================
 
-export const GAME_VERSION = '0.7.0';
+export const GAME_VERSION = '0.8.0';
 export const STORAGE_KEY = 'drcode_world_profile_v2';
 export const SETTINGS_KEY = 'drcode_world_settings_v2';
+
+// اقتصاد العملات: تصنيف الندرة وثوابت العناصر المجانية.
+export const TIERS = {
+  1: { name: 'عادي', color: '#94a3b8' },
+  2: { name: 'مميز', color: '#22d3ee' },
+  3: { name: 'نادر', color: '#a855f7' },
+  4: { name: 'أسطوري', color: '#f59e0b' },
+  5: { name: 'خرافي', color: '#ef4444' },
+};
+export const FREE_WEAPONS = [0];
+export const FREE_OUTFITS = [0, 1];
+export const FREE_ABILITY = 'overcharge';
+
 
 export const WORLD = { w: 3600, h: 2400 };
 
@@ -62,6 +75,7 @@ export const WEAPONS = [
     radius: 5,
     knock: 40,
     price: 0,
+    tier: 1,
     desc: 'سلاح متوازن — سريع ودقيق.',
   },
   {
@@ -78,7 +92,8 @@ export const WEAPONS = [
     spread: 0.34,
     radius: 4,
     knock: 90,
-    price: 0,
+    price: 250,
+    tier: 2,
     desc: 'خمس طلقات قريبة — قوي في الاشتباك.',
   },
   {
@@ -96,7 +111,8 @@ export const WEAPONS = [
     radius: 4,
     knock: 140,
     pierce: 1,
-    price: 0,
+    price: 600,
+    tier: 3,
     desc: 'طلقة واحدة بعيدة تخترق هدفًا — بطيئة.',
   },
   {
@@ -112,7 +128,8 @@ export const WEAPONS = [
     arc: 1.15,
     radius: 16,
     knock: 130,
-    price: 80,
+    price: 1200,
+    tier: 4,
     desc: 'ضربة قريبة في قوس أمامك — تُبطئ الهدف.',
   },
   {
@@ -131,7 +148,8 @@ export const WEAPONS = [
     aoe: 92,
     slow: 2.2,
     knock: 60,
-    price: 110,
+    price: 1800,
+    tier: 4,
     desc: 'قذيفة تنفجر وتُبطئ كل من في المنطقة.',
   },
   {
@@ -150,7 +168,8 @@ export const WEAPONS = [
     knock: 25,
     chain: 2,
     chainRange: 240,
-    price: 140,
+    price: 2600,
+    tier: 5,
     desc: 'طلقات سريعة تنتقل بين هدفين قريبين.',
   },
 ];
@@ -175,6 +194,8 @@ export const ABILITIES = {
     cost: 40,
     duration: 3,
     reduction: 0.55,
+    price: 700,
+    tier: 2,
     desc: 'يمتص 55% من الضرر لمدة 3 ثوانٍ.',
   },
   heal: {
@@ -185,6 +206,8 @@ export const ABILITIES = {
     cooldown: 16,
     cost: 45,
     amount: 30,
+    price: 1100,
+    tier: 3,
     desc: 'يستعيد 30 نقطة صحة فورًا.',
   },
   overcharge: {
@@ -196,6 +219,8 @@ export const ABILITIES = {
     cost: 50,
     duration: 5,
     damageMul: 1.4,
+    price: 0,
+    tier: 1,
     desc: 'يزيد ضرر أسلحتك 40% لمدة 5 ثوانٍ.',
   },
   slow: {
@@ -208,6 +233,8 @@ export const ABILITIES = {
     duration: 3,
     radius: 190,
     factor: 0.5,
+    price: 1900,
+    tier: 4,
     desc: 'يُبطئ الأعداء حولك 50% لمدة 3 ثوانٍ.',
   },
 };
@@ -237,18 +264,18 @@ export const HAIRS = [
 ];
 
 export const OUTFITS = [
-  { name: 'كود', color: '#e11d31', accent: '#0b1020', style: 0 },
-  { name: 'نيون', color: '#22d3ee', accent: '#082f3a', style: 1 },
-  { name: 'بنفسجي', color: '#8b5cf6', accent: '#1e1033', style: 2 },
-  { name: 'زمردي', color: '#10b981', accent: '#05261c', style: 0 },
-  { name: 'ذهبي', color: '#f59e0b', accent: '#2a1b03', style: 1 },
-  { name: 'أبيض', color: '#e2e8f0', accent: '#151a28', style: 2 },
-  { name: 'أسود', color: '#1f2937', accent: '#0a0e18', style: 3 },
-  { name: 'برتقالي', color: '#fb7185', accent: '#2a0d16', style: 0 },
-  { name: 'أكاديمية', color: '#3b82f6', accent: '#0b1020', style: 1 },
-  { name: 'مختبر', color: '#14b8a6', accent: '#04211f', style: 2 },
-  { name: 'درع خفيف', color: '#64748b', accent: '#111827', style: 3 },
-  { name: 'عباءة', color: '#7c3aed', accent: '#170b2e', style: 1 },
+  { name: 'كود', color: '#e11d31', accent: '#0b1020', style: 0, price: 0, tier: 1 },
+  { name: 'نيون', color: '#22d3ee', accent: '#082f3a', style: 1, price: 0, tier: 1 },
+  { name: 'بنفسجي', color: '#8b5cf6', accent: '#1e1033', style: 2, price: 300, tier: 2 },
+  { name: 'زمردي', color: '#10b981', accent: '#05261c', style: 0, price: 450, tier: 2 },
+  { name: 'ذهبي', color: '#f59e0b', accent: '#2a1b03', style: 1, price: 700, tier: 2 },
+  { name: 'أبيض', color: '#e2e8f0', accent: '#151a28', style: 2, price: 900, tier: 3 },
+  { name: 'أسود', color: '#1f2937', accent: '#0a0e18', style: 3, price: 1200, tier: 3 },
+  { name: 'برتقالي', color: '#fb7185', accent: '#2a0d16', style: 0, price: 800, tier: 3 },
+  { name: 'أكاديمية', color: '#3b82f6', accent: '#0b1020', style: 1, price: 1500, tier: 4 },
+  { name: 'مختبر', color: '#14b8a6', accent: '#04211f', style: 2, price: 1800, tier: 4 },
+  { name: 'درع خفيف', color: '#64748b', accent: '#111827', style: 3, price: 2400, tier: 5 },
+  { name: 'عباءة', color: '#7c3aed', accent: '#170b2e', style: 1, price: 3000, tier: 5 },
 ];
 
 export const HATS = [
@@ -283,6 +310,9 @@ export const KITS = [
     id: 'nova',
     name: 'نوفا',
     role: 'متوازن',
+    color: '#22d3ee',
+    price: 0,
+    tier: 1,
     desc: 'شخصية البداية — سلاح سريع وقدرة شحن زائد.',
     avatar: { skin: 2, hair: 2, outfit: 1, hat: 3, trail: 0 },
     weapon: 0,
@@ -292,6 +322,9 @@ export const KITS = [
     id: 'cipher',
     name: 'سايفر',
     role: 'قناص',
+    color: '#e11d31',
+    price: 1600,
+    tier: 3,
     desc: 'ضرر بعيد عالي مع شحن زائد للطلقات.',
     avatar: { skin: 1, hair: 0, outfit: 6, hat: 2, trail: 1 },
     weapon: 2,
@@ -301,6 +334,9 @@ export const KITS = [
     id: 'bolt',
     name: 'بولت',
     role: 'هجوم',
+    color: '#8b5cf6',
+    price: 1800,
+    tier: 3,
     desc: 'قريب وسريع — قفاز صاعق ودرع نبضي.',
     avatar: { skin: 4, hair: 4, outfit: 2, hat: 0, trail: 3 },
     weapon: 3,
@@ -310,6 +346,9 @@ export const KITS = [
     id: 'guard',
     name: 'جارد',
     role: 'دفاع',
+    color: '#64748b',
+    price: 3000,
+    tier: 5,
     desc: 'يصمد في الاشتباك بدرع نبضي وبنية صلبة.',
     avatar: { skin: 0, hair: 1, outfit: 10, hat: 7, trail: 4 },
     weapon: 1,
@@ -319,6 +358,9 @@ export const KITS = [
     id: 'hazza',
     name: 'هزّة',
     role: 'تحكم',
+    color: '#38bdf8',
+    price: 2600,
+    tier: 4,
     desc: 'يُبطئ الخصوم ويسيطر على منطقة القتال.',
     avatar: { skin: 3, hair: 5, outfit: 4, hat: 8, trail: 2 },
     weapon: 4,
@@ -328,6 +370,9 @@ export const KITS = [
     id: 'lumen',
     name: 'لومن',
     role: 'دعم',
+    color: '#10b981',
+    price: 3400,
+    tier: 5,
     desc: 'يستعيد صحته ويصمد أطول في المعارك.',
     avatar: { skin: 5, hair: 6, outfit: 5, hat: 5, trail: 5 },
     weapon: 5,

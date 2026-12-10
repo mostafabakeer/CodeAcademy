@@ -5,12 +5,12 @@ import {
   WEAPONS,
   ABILITIES,
   KITS,
-  getKit,
   SKIN_TONES,
   HAIRS,
   OUTFITS,
   HATS,
   TRAILS,
+  TIERS,
 } from './config.js';
 import { fmt, clamp } from './utils.js';
 import { drawPortrait } from './render.js';
@@ -393,6 +393,7 @@ export class UI {
     clearInterval(this._customT);
     const p = this.game.player;
     const av = p.avatar;
+    const coins = Math.round(p.coins || 0);
     const rows = [
       { key: 'skin', title: 'لون البشرة', items: SKIN_TONES, type: 'color' },
       { key: 'hair', title: 'الشعر', items: HAIRS, type: 'hair' },
@@ -402,16 +403,41 @@ export class UI {
     ];
     const kitHtml = `
       <div class="custom-row kit-row">
-        <div class="custom-label">الشخصية (Kit)</div>
+        <div class="custom-label">الشخصية والقوة الخارقة — الأسعار بالكوينز</div>
         <div class="custom-opts kit-opts">
-          ${KITS.map(
-            (k) => `<button class="kit-card ${p.kit === k.id ? 'on' : ''}" data-kit="${k.id}" title="${escapeHtml(k.desc)}">
-              <b>${k.name}</b><span>${k.role}</span><em>${ABILITIES[k.ability].icon} ${ABILITIES[k.ability].name}</em>
-            </button>`,
-          ).join('')}
+          ${KITS.map((k) => {
+            const owned = (p.unlockedKits || []).includes(k.id);
+            const active = p.kit === k.id;
+            const tier = TIERS[k.tier] || TIERS[1];
+            return `<button class="kit-card ${active ? 'on' : ''} ${owned ? '' : 'locked'}" data-kit="${k.id}" title="${escapeHtml(k.desc)}">
+              <b>${k.name}</b><span>${k.role} · <i style="color:${tier.color}">${tier.name}</i></span>
+              <em>${ABILITIES[k.ability].icon} ${ABILITIES[k.ability].name}</em>
+              <strong class="kit-price">${owned ? (active ? 'مجهّزة ✓' : 'مملوكة') : k.price + ' كوينز'}</strong>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+    const powerHtml = `
+      <div class="custom-row kit-row">
+        <div class="custom-label">القدرة F — اشترِ القوة وجهّزها</div>
+        <div class="custom-opts kit-opts">
+          ${Object.values(ABILITIES)
+            .filter((a) => a.id !== 'dash')
+            .map((a) => {
+              const owned = (p.unlockedAbilities || []).includes(a.id);
+              const active = p.abilityId === a.id;
+              const tier = TIERS[a.tier] || TIERS[1];
+              return `<button class="kit-card ability-card ${active ? 'on' : ''} ${owned ? '' : 'locked'}" data-ability="${a.id}" title="${escapeHtml(a.desc)}">
+                <b>${a.icon} ${a.name}</b>
+                <span>${a.cost} ⚡ · ${a.cooldown}ث · <i style="color:${tier.color}">${tier.name}</i></span>
+                <strong class="kit-price">${owned ? (active ? 'مجهّزة ✓' : 'مملوكة') : a.price + ' كوينز'}</strong>
+              </button>`;
+            })
+            .join('')}
         </div>
       </div>`;
     const html = `
+      <div class="shop-head">رصيدك: <b>${fmt(coins)}</b> كوينز &nbsp;·&nbsp; كل شخصية تشمل قوتها وزيّها المميز.</div>
       <div class="custom-wrap">
         <div class="custom-preview">
           <canvas id="custom-portrait"></canvas>
@@ -420,6 +446,7 @@ export class UI {
         </div>
         <div class="custom-controls">
           ${kitHtml}
+          ${powerHtml}
           ${rows
             .map(
               (r) => `
@@ -429,6 +456,7 @@ export class UI {
                 ${r.items
                   .map((it, i) => {
                     const active = av[r.key] === i;
+                    const owned = r.key !== 'outfit' || (p.unlockedOutfits || []).includes(i);
                     const swatch =
                       r.type === 'color' || r.type === 'trail'
                         ? `<i style="background:${it.color}"></i>`
@@ -437,7 +465,9 @@ export class UI {
                           : r.type === 'hair'
                             ? `<i style="background:${it.color};border-radius:50% 50% 20% 20%"></i>`
                             : `<i class="hat-i hat-${it.type}"></i>`;
-                    return `<button class="swatch ${active ? 'on' : ''}" data-av="${r.key}" data-v="${i}" title="${it.name}">${swatch}<span>${it.name}</span></button>`;
+                    const lock = owned ? '' : `<em class="lock-badge">🔒${it.price}</em>`;
+                    const title = owned ? it.name : `${it.name} — ${it.price} كوينز`;
+                    return `<button class="swatch ${active ? 'on' : ''} ${owned ? '' : 'locked'}" data-av="${r.key}" data-v="${i}" title="${title}">${swatch}${lock}<span>${it.name}</span></button>`;
                   })
                   .join('')}
               </div>
@@ -453,7 +483,11 @@ export class UI {
         body.querySelectorAll('[data-kit]').forEach((b) => {
           b.addEventListener('click', () => {
             this.game.setKit(b.dataset.kit);
-            this.renderCustomize();
+          });
+        });
+        body.querySelectorAll('[data-ability]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.setAbility(b.dataset.ability);
           });
         });
         const cv = body.querySelector('#custom-portrait');
@@ -467,8 +501,11 @@ export class UI {
           b.addEventListener('click', () => {
             const key = b.dataset.av;
             const v = Number(b.dataset.v);
+            if (key === 'outfit') {
+              this.game.equipOutfit(v);
+              return;
+            }
             p.avatar[key] = v;
-            if (key === 'outfit') p.trailColor = OUTFITS[v].color;
             this.game.saveProfile();
             body.querySelectorAll(`[data-av="${key}"]`).forEach((x) => x.classList.toggle('on', x === b));
             this.game.audio.ui();
@@ -481,54 +518,111 @@ export class UI {
     });
   }
 
+  refreshCustomize() {
+    if (this.panelMode === 'custom' && !this.el.panel.classList.contains('hidden')) this.renderCustomize();
+  }
+
+  refreshShop() {
+    if (this.panelMode === 'shop' && !this.el.panel.classList.contains('hidden')) this.renderShop();
+  }
+
   renderShop() {
     const p = this.game.player;
-    const unlocked = p.unlockedWeapons || [];
+    const coins = Math.round(p.coins || 0);
+    const tierBadge = (t) => {
+      const tier = TIERS[t] || TIERS[1];
+      return `<span class="tier-badge" style="color:${tier.color};border-color:${tier.color}">${tier.name}</span>`;
+    };
+    const unlockedW = p.unlockedWeapons || [];
     const weaponCards = WEAPONS.map((w, i) => {
-      const owned = unlocked.includes(i);
+      const owned = unlockedW.includes(i);
       const active = p.weapon === i;
       return `
-        <button class="shop-item weapon-shop ${owned ? 'owned' : ''} ${active ? 'active' : ''}" data-buy="${i}">
+        <button class="shop-item weapon-shop ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-buy-weapon="${i}">
           <i style="background:${w.color};color:#04121a">${w.icon}</i>
           <b>${w.name}</b>
+          ${tierBadge(w.tier)}
           <span class="w-stat">${w.damage} ضرر · ${w.cooldown}ث${w.pierce ? ' · اختراق' : ''}${w.chain ? ' · سلسلة' : ''}</span>
-          <span class="price">${owned ? (active ? 'مجهّز ✓' : 'مملوك') : w.price + ' 🪙'}</span>
+          <span class="price">${owned ? (active ? 'مجهّز ✓' : 'مملوك') : w.price + ' كوينز'}</span>
         </button>`;
     }).join('');
-    const outfitCards = OUTFITS.slice(0, 8)
-      .map(
-        (o) => `
-        <div class="shop-item">
+    const unlockedK = p.unlockedKits || [];
+    const kitCards = KITS.map((k) => {
+      const owned = unlockedK.includes(k.id);
+      const active = p.kit === k.id;
+      return `
+        <button class="shop-item kit-shop ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-buy-kit="${k.id}">
+          <i class="kit-avatar" style="background:${k.color}">${k.name.slice(0, 1)}</i>
+          <b>${k.name}</b>
+          ${tierBadge(k.tier)}
+          <span class="w-stat">${k.role} · ${ABILITIES[k.ability].icon} ${ABILITIES[k.ability].name}</span>
+          <span class="price">${owned ? (active ? 'مجهّزة ✓' : 'مملوكة') : k.price + ' كوينز'}</span>
+        </button>`;
+    }).join('');
+    const abilityCards = Object.values(ABILITIES)
+      .filter((a) => a.id !== 'dash')
+      .map((a) => {
+        const owned = (p.unlockedAbilities || []).includes(a.id);
+        const active = p.abilityId === a.id;
+        return `
+          <button class="shop-item ability-shop ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-buy-ability="${a.id}" title="${escapeHtml(a.desc)}">
+            <i style="background:rgba(168,85,247,0.16);color:#c4b5fd">${a.icon}</i>
+            <b>${a.name}</b>
+            ${tierBadge(a.tier)}
+            <span class="w-stat">${a.cost} ⚡ · ${a.cooldown}ث</span>
+            <span class="price">${owned ? (active ? 'مجهّزة ✓' : 'مملوكة') : a.price + ' كوينز'}</span>
+          </button>`;
+      })
+      .join('');
+    const outfitCards = OUTFITS.map((o, i) => {
+      const owned = (p.unlockedOutfits || []).includes(i);
+      const active = p.avatar.outfit === i;
+      return `
+        <button class="shop-item outfit-shop ${owned ? 'owned' : 'locked'} ${active ? 'active' : ''}" data-buy-outfit="${i}">
           <i style="background:${o.color}"></i>
           <b>لبس ${o.name}</b>
-          <span class="price">مملوك</span>
-        </div>`,
-      )
-      .join('');
-    const hatCards = HATS.slice(1, 6)
-      .map(
-        (h) => `
-        <div class="shop-item">
-          <i class="hat-demo" style="background:${h.color}"></i>
-          <b>${h.name}</b>
-          <span class="price">مملوك</span>
-        </div>`,
-      )
-      .join('');
+          ${tierBadge(o.tier)}
+          <span class="price">${owned ? (active ? 'مجهّز ✓' : 'مملوك') : o.price + ' كوينز'}</span>
+        </button>`;
+    }).join('');
     const html = `
-      <div class="shop-head">رصيدك: <b>${fmt(p.coins)}</b> 🪙 &nbsp;·&nbsp; نقاط البنك: <b>${fmt(p.bank)}</b> KP</div>
-      <div class="shop-section-title">الأسلحة — كل سلاح له دور وقدرة مختلفة</div>
+      <div class="shop-head">رصيدك: <b>${fmt(coins)}</b> كوينز &nbsp;·&nbsp; نقاط البنك: <b>${fmt(p.bank)}</b> KP</div>
+      <p class="shop-tip">كوينز تُجمع من الإجابات الصحيحة في الصناديق (4–10 حسب الصعوبة) ومن الفوز بالحلبة. العناصر النادرة تحتاج صبرًا — اجمع ولا تستعجل.</p>
+      <div class="shop-section-title">الأسلحة — القوة تحدد السعر</div>
       <div class="shop-grid weapons-grid">${weaponCards}</div>
-      <div class="shop-section-title">أزياء وقبعات</div>
-      <div class="shop-grid">${outfitCards}${hatCards}</div>
+      <div class="shop-section-title">الشخصيات والقوى الخارقة — كل شخصية تشمل قوتها وزيّها</div>
+      <div class="shop-grid kits-grid">${kitCards}</div>
+      <div class="shop-section-title">القدرات F — اشترِ القوة وبدّلها متى شئت</div>
+      <div class="shop-grid ability-grid">${abilityCards}</div>
+      <div class="shop-section-title">الأزياء — كلما زادت الندرة زاد السعر</div>
+      <div class="shop-grid">${outfitCards}</div>
       <button class="primary wide" id="shop-custom">افتح التخصيص</button>
-      <p class="tiny muted">بلازما وشوتجن وقناص مجانية. القفاز والقاذف والقوس الكهربي تُفتح بالكوينز. البنك آمن ولا يمكن سرقته.</p>`;
-    this.openPanel('متجر الأسلحة والأزياء', html, {
+      <p class="tiny muted">القبعات وآثار الحركة مجانية من التخصيص. البنك آمن ولا يمكن سرقته، والكوينز لا تُسرق بالموت.</p>`;
+    this.openPanel('متجر الأسلحة والقوى والأزياء', html, {
+      mode: 'shop',
       onMount: (body) => {
-        body.querySelectorAll('[data-buy]').forEach((b) => {
+        body.querySelectorAll('[data-buy-weapon]').forEach((b) => {
           b.addEventListener('click', () => {
             this.game.audio.ui();
-            this.game.buyWeapon(Number(b.dataset.buy));
+            this.game.buyWeapon(Number(b.dataset.buyWeapon));
+          });
+        });
+        body.querySelectorAll('[data-buy-kit]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.audio.ui();
+            this.game.buyKit(b.dataset.buyKit);
+          });
+        });
+        body.querySelectorAll('[data-buy-ability]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.audio.ui();
+            this.game.buyAbility(b.dataset.buyAbility);
+          });
+        });
+        body.querySelectorAll('[data-buy-outfit]').forEach((b) => {
+          b.addEventListener('click', () => {
+            this.game.audio.ui();
+            this.game.buyOutfit(Number(b.dataset.buyOutfit));
           });
         });
         const b = body.querySelector('#shop-custom');
@@ -566,9 +660,9 @@ export class UI {
         <div class="help-card"><b>التصويب والقتال</b><p>الماوس + كليك، أو زر الإطلاق. المسافة أيضًا تطلق.</p></div>
         <div class="help-card"><b>فتح صندوق</b><p>اقترب من الصندوق واضغط E أو زر التفاعل.</p></div>
         <div class="help-card"><b>البنك</b><p>قف عند البنك في الساحة الآمنة واضغط E لإيداع KP.</p></div>
-        <div class="help-card"><b>الأسلحة</b><p>1–6 للتبديل: بلازما، شوتجن، قناص، قفاز صاعق، قاذف لزوج، قوس كهربي. الأسلحة 4–6 تُفتح من المتجر.</p></div>
-        <div class="help-card"><b>القدرات</b><p>Q = اندفاع سريع (تفادي). F = قدرة شخصيتك (درع / شفاء / شحن زائد / تباطؤ). تستهلك طاقة ⚡.</p></div>
-        <div class="help-card"><b>الطاقة</b><p>تتجدد تلقائيًا، وكل إجابة صحيحة تمنحك +20 طاقة.</p></div>
+        <div class="help-card"><b>الأسلحة</b><p>1–6 للتبديل. بلازما مجانية، والباقي يُفتح بالكوينز من المتجر — القوة تحدد السعر.</p></div>
+        <div class="help-card"><b>القدرات</b><p>Q = اندفاع سريع (تفادي). F = قوتك الخارقة (درع / شفاء / شحن زائد / تباطؤ). اشترِ القوة وجهّزها من التخصيص أو المتجر.</p></div>
+        <div class="help-card"><b>الطاقة والكوينز</b><p>الطاقة تتجدد، وكل إجابة صحيحة +20 طاقة و4–10 كوينز حسب صعوبة السؤال.</p></div>
         <div class="help-card"><b>الحماية</b><p>أول 5 دقايق ولحد مستوى 5 مش هتتأذى. بعد القتل 3 ثواني مناعة.</p></div>
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
