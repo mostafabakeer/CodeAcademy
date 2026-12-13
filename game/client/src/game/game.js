@@ -23,8 +23,13 @@ import {
 import { World, createBoxes, ARENA_CENTER } from './world.js';
 import {
   Camera,
-  drawWorld,
-  drawBoxes,
+  drawGround,
+  drawFlatProps,
+  drawZoneLabels,
+  drawPropBlock,
+  propSortY,
+  isFlatProp,
+  drawBox,
   drawPlayer,
   drawBullets,
   drawParticles,
@@ -1754,13 +1759,26 @@ export class Game {
     ctx.scale(cam.scale, cam.scale);
     ctx.translate(-cam.x, -cam.y);
 
-    drawWorld(ctx, cam, this.world, this.time, { arena: this.arena });
-    drawBoxes(ctx, cam, this.boxes, this.time);
+    drawGround(ctx, cam, this.world, this.time, { arena: this.arena });
+    drawFlatProps(ctx, cam, this.world, this.time);
 
-    const sorted = [...this.players].sort((a, b) => a.y - b.y);
-    for (const p of sorted) {
-      drawPlayer(ctx, cam, p, this.time, { self: p === this.player, now: this.time });
+    // ترتيب العمق 2.5D: عناصر + صناديق + لاعبون حسب قاعدة كل جسم (y)
+    const drawables = [];
+    for (const p of this.world.props) {
+      if (isFlatProp(p)) continue;
+      if (!cam.inView(p.x, p.y, 220)) continue;
+      drawables.push({ y: propSortY(p), draw: () => drawPropBlock(ctx, p, this.time) });
     }
+    for (const b of this.boxes) {
+      drawables.push({ y: b.y, draw: () => drawBox(ctx, cam, b, this.time) });
+    }
+    for (const p of this.players) {
+      drawables.push({ y: p.y, draw: () => drawPlayer(ctx, cam, p, this.time, { self: p === this.player, now: this.time }) });
+    }
+    drawables.sort((a, b) => a.y - b.y);
+    for (const d of drawables) d.draw();
+
+    drawZoneLabels(ctx, cam, this.world, this.time);
 
     drawBullets(ctx, this.bullets);
     drawParticles(ctx, this.particles);

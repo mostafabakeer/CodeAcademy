@@ -64,6 +64,16 @@ const ROADS = [
 ];
 
 export function drawWorld(ctx, cam, world, time, state) {
+  drawGround(ctx, cam, world, time, state);
+  for (const p of world.props) {
+    if (!cam.inView(p.x, p.y, 180)) continue;
+    drawProp(ctx, p, time);
+  }
+  drawZoneLabels(ctx, cam, world, time);
+}
+
+/** الأرضية الثابتة (بدون عناصر/أشخاص): تُرسم أولًا في كل إطار. */
+export function drawGround(ctx, cam, world, time, state) {
   const W = world.w;
   const H = world.h;
   ctx.fillStyle = '#04060d';
@@ -121,16 +131,115 @@ export function drawWorld(ctx, cam, world, time, state) {
 
   // الحلبة
   drawArenaFloor(ctx, world, time, state);
+  drawBorder(ctx, W, H, time);
+}
 
-  // العناصر
+// ---------------- عمق 2.5D ----------------
+
+// ارتفاع بصري لكل عنصر (بكسل) — يرفع السطح العلوي ويُرسم جسم أمامي تحته.
+const PROP_LIFT = {
+  building: 26,
+  shelf: 18,
+  machine: 16,
+  bench: 6,
+  rock: 10,
+  pillar: 28,
+};
+
+// العناصر المسطحة أرضيًا (لا تُرفع).
+const FLAT_PROPS = new Set(['pad', 'holo', 'gear', 'fountain', 'skull', 'arenaCore']);
+
+function propFootprint(p) {
+  switch (p.type) {
+    case 'building':
+    case 'machine':
+    case 'bench':
+    case 'rock':
+      return { cx: p.x, cy: p.y, w: p.w, h: p.h };
+    case 'shelf':
+      return { cx: p.x + p.w / 2, cy: p.y + p.h / 2, w: p.w, h: p.h };
+    case 'pillar':
+      return { cx: p.x, cy: p.y, w: 44, h: 44 };
+    default:
+      return null;
+  }
+}
+
+/** نقطة الترتيب العمقي للعنصر (أسفل قاعدته). */
+export function propSortY(p) {
+  if (FLAT_PROPS.has(p.type)) return p.y;
+  const f = propFootprint(p);
+  if (!f) return p.y;
+  return f.cy + f.h / 2;
+}
+
+/** عناصر أرضية مسطحة (بوابات/هالات/أرضيات): تُرسم قبل الأجسام دائمًا. */
+export function isFlatProp(p) {
+  return FLAT_PROPS.has(p.type);
+}
+
+export function drawFlatProps(ctx, cam, world, time) {
   for (const p of world.props) {
-    if (!cam.inView(p.x, p.y, 180)) continue;
+    if (!FLAT_PROPS.has(p.type)) continue;
+    if (!cam.inView(p.x, p.y, 140)) continue;
     drawProp(ctx, p, time);
   }
-
-  drawBorder(ctx, W, H, time);
-  drawZoneLabels(ctx, cam, world, time);
 }
+
+/** يرسم عنصرًا بارتفاع 2.5D: ظل + جسم أمامي + سطح علوي مرفوع. */
+export function drawPropBlock(ctx, p, time) {
+  if (FLAT_PROPS.has(p.type)) {
+    drawProp(ctx, p, time);
+    return;
+  }
+  const f = propFootprint(p);
+  const lift = PROP_LIFT[p.type] || 0;
+  if (!f) {
+    drawProp(ctx, p, time);
+    return;
+  }
+
+  const baseBottom = f.cy + f.h / 2;
+  const tint = p.color || '#38bdf8';
+
+  // ظل أرضي
+  ctx.save();
+  ctx.fillStyle = 'rgba(2,6,12,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(f.cx + 4, baseBottom - 2, f.w * 0.5, Math.max(5, f.h * 0.16), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // جسم أمامي (بين القاعدة والسطح المرفوع) — للأشكال المستطيلة فقط
+  if (lift > 0 && p.type !== 'rock') {
+    const topBottom = baseBottom - lift;
+    ctx.save();
+    const g = ctx.createLinearGradient(0, topBottom, 0, baseBottom);
+    g.addColorStop(0, hexA(tint, 0.2));
+    g.addColorStop(1, '#070b14');
+    ctx.fillStyle = g;
+    roundRect(ctx, f.cx - f.w / 2, topBottom, f.w, lift, 9);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // خط إضاءة أعلى الجسم
+    ctx.strokeStyle = hexA(tint, 0.3);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(f.cx - f.w / 2 + 8, topBottom + 0.5);
+    ctx.lineTo(f.cx + f.w / 2 - 8, topBottom + 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // السطح العلوي مرفوعًا
+  ctx.save();
+  ctx.translate(0, -lift);
+  drawProp(ctx, p, time);
+  ctx.restore();
+}
+
 
 function drawAtmosphere(ctx, W, H, time) {
   ctx.save();
@@ -278,7 +387,7 @@ function drawZoneFloor(ctx, z, time) {
   ctx.restore();
 }
 
-function drawZoneLabels(ctx, cam, world, time) {
+export function drawZoneLabels(ctx, cam, world, time) {
   ctx.save();
   ctx.textAlign = 'center';
   ctx.direction = 'rtl';
@@ -598,11 +707,15 @@ function drawProp(ctx, p, time) {
 
 // ---------------- الصناديق ----------------
 export function drawBoxes(ctx, cam, boxes, time) {
-  for (const b of boxes) {
-    if (!cam.inView(b.x, b.y, 90)) continue;
-    const conf = DIFFICULTY[b.difficulty] || DIFFICULTY.easy;
-    ctx.save();
-    ctx.translate(b.x, b.y + Math.sin(time * 2 + b.bob) * 4);
+  for (const b of boxes) drawBox(ctx, cam, b, time);
+}
+
+/** صندوق واحد — يُستخدم داخل ترتيب العمق مع اللاعبين والعناصر. */
+export function drawBox(ctx, cam, b, time) {
+  if (!cam.inView(b.x, b.y, 90)) return;
+  const conf = DIFFICULTY[b.difficulty] || DIFFICULTY.easy;
+  ctx.save();
+  ctx.translate(b.x, b.y + Math.sin(time * 2 + b.bob) * 4);
     // هالة
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + b.bob);
     if (b.active) {
@@ -656,8 +769,7 @@ export function drawBoxes(ctx, cam, boxes, time) {
     ctx.beginPath();
     ctx.arc(0, -29, 3.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
-  }
+  ctx.restore();
 }
 
 // ---------------- الشخصيات ----------------
