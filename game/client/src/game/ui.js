@@ -641,7 +641,7 @@ export class UI {
             (r, i) => `
           <div class="lb-row ${r.self ? 'self' : ''}">
             <span class="lb-rank">${medals[i] || i + 1}</span>
-            <span class="lb-name">${escapeHtml(r.name)}${r.bot ? ' <em>بوت</em>' : ''}</span>
+            <span class="lb-name">${escapeHtml(r.name)}${r.self ? ' <em>أنت</em>' : ''}</span>
             <span class="lb-lp">${fmt(r.lp)}</span>
             <span class="lb-kp">${fmt(r.kp)}</span>
             <span class="lb-lv">Lv${r.level}</span>
@@ -649,7 +649,7 @@ export class UI {
           )
           .join('')}
       </div>
-      <p class="tiny muted">ترتيب الترم — نقاط LP للدرجات، وKP للمنافسة. البوتات للاختبار فقط.</p>`;
+      <p class="tiny muted">ترتيب الترم — نقاط LP للدرجات، وKP للمنافسة. كل لاعب يظهر هنا باسمه الحقيقي.</p>`;
     this.openPanel('ليدربورد الترم', html, { mode: 'board' });
   }
 

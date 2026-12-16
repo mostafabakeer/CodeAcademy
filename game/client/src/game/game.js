@@ -7,14 +7,9 @@ import {
   KITS,
   getKit,
   LOCAL_QUESTIONS,
-  CHAT_PHRASES,
-  BOT_NAMES,
   SPAWN_POINT,
   STORAGE_KEY,
-  SKIN_TONES,
-  HAIRS,
   OUTFITS,
-  HATS,
   TRAILS,
   FREE_WEAPONS,
   FREE_OUTFITS,
@@ -39,20 +34,12 @@ import {
 import { Player, Bullet, ParticleSystem, FloatingTexts, levelFromXp, xpForLevel } from './entities.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
-import { clamp, angleLerp, rand, randInt, pick, now as realNow } from './utils.js';
+import { clamp, angleLerp, rand, pick, now as realNow } from './utils.js';
 
 const REWARD_TABLE = {
   easy: { lp: 10, kp: 10, coins: 4, xp: 12 },
   medium: { lp: 12, kp: 16, coins: 6, xp: 18 },
   hard: { lp: 15, kp: 25, coins: 10, xp: 28 },
-};
-
-const ZONE_GATES = {
-  safe: { x: 1800, y: 1420 },
-  library: { x: 1240, y: 800 },
-  factory: { x: 2360, y: 800 },
-  wilds: { x: 1800, y: 1520 },
-  arena: { x: 1800, y: 800 },
 };
 
 export class Game {
@@ -152,7 +139,8 @@ export class Game {
     this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
     this.player.boxCooldownUntil = 0;
 
-    this.players = [this.player, ...this.makeBots()];
+    // اللعبة للطلاب فقط — بدون بوتات؛ اللاعب المحلي هو اللاعب الوحيد.
+    this.players = [this.player];
     this.selfId = this.player.id;
     this.boxes = createBoxes();
     this.recentQuestions = [];
@@ -197,57 +185,6 @@ export class Game {
     window.addEventListener('resize', this._resize);
     this.resize();
     this.audio.ensure();
-  }
-
-  makeBots() {
-    const spots = [
-      { x: 620, y: 780 },
-      { x: 920, y: 620 },
-      { x: 2900, y: 800 },
-      { x: 1560, y: 1900 },
-      { x: 2120, y: 1850 },
-    ];
-    return spots.map((s, i) => {
-      const name = BOT_NAMES[i % BOT_NAMES.length] + ' (بوت)';
-      const lvl = randInt(6, 12);
-      const kit = KITS[randInt(0, KITS.length - 1)];
-      const b = new Player({
-        id: `bot${i}`,
-        name,
-        bot: true,
-        x: s.x,
-        y: s.y,
-        avatar: {
-          skin: randInt(0, SKIN_TONES.length - 1),
-          hair: randInt(0, HAIRS.length - 1),
-          outfit: randInt(1, OUTFITS.length - 1),
-          hat: randInt(0, HATS.length - 1),
-          trail: randInt(0, TRAILS.length - 1),
-        },
-        level: lvl,
-        xp: xpForLevel(lvl) + randInt(0, 40),
-        lp: randInt(120, 520),
-        kp: randInt(10, 70),
-        bank: randInt(50, 300),
-        coins: randInt(10, 120),
-        kills: randInt(0, 9),
-        kit: kit.id,
-        weapon: kit.weapon,
-        immunityUntil: 0,
-        noProtection: true,
-      });
-      b.unlockedWeapons = WEAPONS.map((_, wi) => wi);
-      b.speed = rand(205, 235);
-      b.thinkAt = 0;
-      b.route = [];
-      b.boxTimer = 0;
-      b.boxTarget = null;
-      b.fightTarget = null;
-      b.stuckAt = 0;
-      b.lastPos = { x: b.x, y: b.y };
-      b.chatAt = rand(8, 40);
-      return b;
-    });
   }
 
   resize() {
@@ -315,7 +252,6 @@ export class Game {
     p.updateCommon(dt, this.time);
 
     if (p.alive) this.updatePlayerInput(dt);
-    this.updateBots(dt);
     this.updateBullets(dt);
     this.particles.update(dt);
     this.floating.update(dt);
@@ -461,20 +397,6 @@ export class Game {
     p.energy = Math.max(0, p.energy);
     this.audio.levelUp();
     this.ui.toast(msg, 'ok', 2600);
-  }
-
-  tryDashFor(bot) {
-    if (this.time < bot.abilityCd.q) return false;
-    if (bot.energy < ABILITIES.dash.cost) return false;
-    bot.energy -= ABILITIES.dash.cost;
-    bot.abilityCd.q = this.time + ABILITIES.dash.cooldown;
-    bot.dashUntil = this.time + 0.22;
-    const a = bot.aimAngle + Math.PI;
-    const res = this.world.move(bot.x, bot.y, bot.radius, Math.cos(a) * 170, Math.sin(a) * 170);
-    bot.x = res.x;
-    bot.y = res.y;
-    this.particles.burst(bot.x, bot.y, 6, { color: '#f59e0b', speed: 80, life: 0.3, size: 3 });
-    return true;
   }
 
   pointerWorld() {
@@ -890,225 +812,6 @@ export class Game {
   }
 
   // ------------------------------------------------------------
-  updateBots(dt) {
-    for (const b of this.players) {
-      if (!b.bot) continue;
-      b.updateCommon(dt, this.time);
-      if (!b.alive) continue;
-      if (b.hp < 45 && b.fightTarget && this.tryDashFor(b)) {
-        b.thinkAt = this.time + rand(0.6, 1.2);
-      }
-      if (this.time > b.thinkAt) {
-        b.thinkAt = this.time + rand(1.2, 2.2);
-        this.botThink(b);
-      }
-      this.botMove(b, dt);
-      this.botShoot(b);
-      this.botFarm(b, dt);
-      if (this.time > b.chatAt) {
-        b.chatAt = this.time + rand(22, 55);
-        if (Math.random() < 0.5) b.say(pick(CHAT_PHRASES), this.time, '#f59e0b');
-      }
-    }
-  }
-
-  botThink(b) {
-    b.fightTarget = null;
-    // أثناء الحلبة: الكل يتجه للحلبة
-    if (this.arena.active && this.world.zoneAt(b.x, b.y)?.id !== 'arena') {
-      this.botRouteTo(b, 'arena', ARENA_CENTER.x + rand(-90, 90), ARENA_CENTER.y + rand(-90, 90));
-      b.mode = 'arena';
-      return;
-    }
-    if (this.arena.active) {
-      b.mode = 'arena';
-      const foe = this.nearestEnemy(b, 620);
-      if (foe) {
-        b.fightTarget = foe;
-        b.route = [];
-      } else if (!b.route || !b.route.length) {
-        b.route = [
-          {
-            x: ARENA_CENTER.x + rand(-110, 110),
-            y: ARENA_CENTER.y + rand(-110, 110),
-          },
-        ];
-      }
-      return;
-    }
-    // البنك لو معاه نقاط كتير
-    if (b.kp >= 90) {
-      this.botRouteTo(b, 'safe', 1800 + rand(-50, 50), 1120);
-      b.mode = 'bank';
-      return;
-    }
-    // قتال ما دام خارج الساحة الآمنة
-    const zone = this.world.zoneAt(b.x, b.y);
-    if (!zone || zone.kind !== 'safe') {
-      const foe = this.nearestEnemy(b, 460);
-      if (foe) {
-        b.mode = 'fight';
-        b.fightTarget = foe;
-        return;
-      }
-    }
-    // مزرعة صناديق
-    const box = this.nearestBox(b);
-    if (box) {
-      b.mode = 'farm';
-      b.boxTarget = box;
-      b.route = [{ x: box.x + rand(-20, 20), y: box.y + 38 + rand(-8, 8) }];
-      return;
-    }
-    b.mode = 'wander';
-    if (!b.route.length) {
-      const z = this.world.zones[randInt(0, this.world.zones.length - 1)];
-      const tx = z.shape === 'circle' ? z.x + rand(-z.r * 0.6, z.r * 0.6) : z.x + rand(60, z.w - 60);
-      const ty = z.shape === 'circle' ? z.y + rand(-z.r * 0.6, z.r * 0.6) : z.y + rand(60, z.h - 60);
-      this.botRouteTo(b, z.id, tx, ty);
-    }
-  }
-
-  botRouteTo(b, zoneId, tx, ty) {
-    const cur = this.world.zoneAt(b.x, b.y)?.id || 'safe';
-    const route = [];
-    if (cur !== zoneId) {
-      const g1 = ZONE_GATES[cur];
-      if (g1) route.push({ ...g1 });
-      const g2 = ZONE_GATES[zoneId];
-      if (g2) route.push({ x: g2.x, y: g2.y });
-    }
-    route.push({ x: tx, y: ty });
-    b.route = route;
-  }
-
-  botMove(b, dt) {
-    if (b.mode === 'fight' && b.fightTarget && b.fightTarget.alive) {
-      const t = b.fightTarget;
-      const d = Math.hypot(t.x - b.x, t.y - b.y);
-      if (d < 300) {
-        b.vx = 0;
-        b.vy = 0;
-        return;
-      }
-      b.route = [{ x: t.x, y: t.y }];
-    }
-    if (!b.route || !b.route.length) {
-      b.vx = b.vy = 0;
-      return;
-    }
-    const target = b.route[0];
-    const dx = target.x - b.x;
-    const dy = target.y - b.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 36) {
-      b.route.shift();
-      if (!b.route.length) {
-        b.vx = b.vy = 0;
-      }
-      return;
-    }
-    const spd = (b.speed || 220) * (b.slowUntil > this.time ? 0.5 : 1);
-    b.vx = (dx / d) * spd;
-    b.vy = (dy / d) * spd;
-    const res = this.world.move(b.x, b.y, b.radius, b.vx * dt, b.vy * dt);
-    // كشف التعليق
-    if (this.time - b.stuckAt > 1.4) {
-      const moved = Math.hypot(b.x - b.lastPos.x, b.y - b.lastPos.y);
-      if (moved < 8 && b.route.length) {
-        b.route = [];
-        b.thinkAt = 0;
-      }
-      b.stuckAt = this.time;
-      b.lastPos = { x: b.x, y: b.y };
-    }
-    b.x = res.x;
-    b.y = res.y;
-    b.walkPhase += dt * 7;
-    if (b.vx || b.vy) b.angle = Math.atan2(b.vy, b.vx);
-    if (!b.fightTarget) b.aimAngle = angleLerp(b.aimAngle, b.angle, 1 - Math.pow(0.01, dt));
-  }
-
-  botShoot(b) {
-    if (!b.fightTarget || !b.fightTarget.alive) return;
-    const t = b.fightTarget;
-    const zone = this.world.zoneAt(b.x, b.y);
-    if (zone && zone.kind === 'safe') return;
-    if (t.isProtected(this.time) || this.time < t.immunityUntil) return;
-    const d = Math.hypot(t.x - b.x, t.y - b.y);
-    if (d > 520) return;
-    // لا تطلق خارج الحلبة أثناء الحدث
-    if (this.arena.active && this.world.zoneAt(b.x, b.y)?.id !== 'arena') return;
-    b.aimAngle = angleLerp(
-      b.aimAngle,
-      Math.atan2(t.y - b.y, t.x - b.x) + rand(-0.06, 0.06),
-      1 - Math.pow(0.0001, 0.05),
-    );
-    if (this.time < b.cooldownAt) return;
-    this.fireWeapon(b, b.aimAngle, true);
-  }
-
-  botFarm(b, dt) {
-    if (b.mode === 'bank') {
-      if (Math.hypot(b.x - 1800, b.y - 1110) < 90) {
-        b.bank += b.kp;
-        if (b.kp > 0) {
-          this.floating.add(b.x, b.y - 40, `أودع ${b.kp}`, '#22d3ee', 13);
-        }
-        b.kp = 0;
-        b.thinkAt = this.time + rand(2, 4);
-      }
-      return;
-    }
-    if (b.mode !== 'farm' || !b.boxTarget || !b.boxTarget.active) {
-      b.boxTimer = 0;
-      return;
-    }
-    const d = Math.hypot(b.boxTarget.x - b.x, b.boxTarget.y - b.y);
-    if (d > 70) {
-      b.boxTimer = 0;
-      return;
-    }
-    b.boxTimer += dt;
-    if (b.boxTimer < 1.1) return;
-    b.boxTimer = 0;
-    const box = b.boxTarget;
-    const success = Math.random() < 0.74;
-    box.active = false;
-    box.respawnAt = this.time + BALANCE.boxRespawn;
-    this.particles.burst(box.x, box.y, success ? 12 : 5, {
-      color: success ? '#10b981' : '#ef4444',
-      speed: 120,
-      life: 0.4,
-    });
-    if (success) {
-      const r = REWARD_TABLE[box.difficulty] || REWARD_TABLE.easy;
-      b.kp += r.kp;
-      b.lp += r.lp;
-      b.addXp(r.xp);
-      b.level = b.levelNow;
-      this.floating.add(box.x, box.y - 30, `+${r.kp} KP`, '#10b981', 13);
-    }
-    b.boxTarget = null;
-    b.thinkAt = 0;
-    b.route = [];
-  }
-
-  nearestBox(p) {
-    let best = null;
-    let bd = 420 * 420;
-    for (const b of this.boxes) {
-      if (!b.active) continue;
-      const d = (b.x - p.x) ** 2 + (b.y - p.y) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = b;
-      }
-    }
-    return best;
-  }
-
-  // ------------------------------------------------------------
   updateBoxes(dt) {
     for (const b of this.boxes) {
       if (!b.active && this.time >= b.respawnAt) {
@@ -1313,11 +1016,6 @@ export class Game {
     this.audio.arena();
     this.ui.arenaBanner('🔥 حلبة المعرفة بدأت!', 'الدايرة هتقفل تدريجيًا — آخر واحد يصمد');
     this.ui.toast('اتجه للحلبة شمال الخريطة قبل ما الدايرة تقفل!', 'warn', 4200);
-    for (const b of this.players) {
-      if (b.bot) {
-        b.thinkAt = 0;
-      }
-    }
   }
 
   endArena(aliveIn) {
@@ -1558,15 +1256,6 @@ export class Game {
 
   say(text) {
     this.player.say(text, this.time, '#22d3ee');
-    // رد بوت قريب أحيانًا
-    const bot = this.players.find(
-      (b) => b.bot && b.alive && Math.hypot(b.x - this.player.x, b.y - this.player.y) < 500,
-    );
-    if (bot && Math.random() < 0.5) {
-      setTimeout(() => {
-        if (this.running && bot.alive) bot.say(pick(CHAT_PHRASES), this.time, '#f59e0b');
-      }, 1200);
-    }
   }
 
   tryBank(fromButton) {
@@ -1667,7 +1356,6 @@ export class Game {
         lp: Math.round(p.lp),
         kp: Math.round(p.kp + p.bank),
         level: p.level,
-        bot: p.bot,
         self: p === this.player,
       }))
       .sort((a, b) => b.lp - a.lp);
@@ -1731,7 +1419,7 @@ export class Game {
       interact: this.interactTarget
         ? { label: this.interactTarget.label, kind: this.interactTarget.kind }
         : null,
-      netLabel: 'نسخة تجريبية — بوتات اختبار + لعب محلي',
+      netLabel: 'نسخة محلية — لعب فردي للطلاب (بدون بوتات)',
     });
     this.ui.setLowHp(p.alive && p.hp / p.maxHp < 0.3);
     this.mapAcc += 0.1;

@@ -2,7 +2,7 @@
 // عالم دكتور كود — إعدادات اللعبة والبيانات الثابتة
 // ============================================================
 
-export const GAME_VERSION = '0.9.0';
+export const GAME_VERSION = '0.9.1';
 export const STORAGE_KEY = 'drcode_world_profile_v2';
 export const SETTINGS_KEY = 'drcode_world_settings_v2';
 
@@ -488,6 +488,21 @@ export const BOX_SPAWNS = [
   { x: 1660, y: 400, zone: 'arena', difficulty: 'hard' },
   { x: 1940, y: 400, zone: 'arena', difficulty: 'hard' },
   { x: 1800, y: 640, zone: 'arena', difficulty: 'medium' },
+  // الممرات المفتوحة بين المدن (خارج الأسوار وبعيدة عن البوابات)
+  // غربًا: بين المكتبة والحلبة/الساحة
+  { x: 1280, y: 600, zone: 'roads', difficulty: 'easy' },
+  { x: 1370, y: 880, zone: 'roads', difficulty: 'medium' },
+  { x: 1280, y: 1060, zone: 'roads', difficulty: 'hard' },
+  // شرقًا: بين المصنع والحلبة/الساحة
+  { x: 2310, y: 600, zone: 'roads', difficulty: 'easy' },
+  { x: 2250, y: 880, zone: 'roads', difficulty: 'medium' },
+  { x: 2320, y: 1040, zone: 'roads', difficulty: 'hard' },
+  // الساحة الجنوبية الغربية: بين المكتبة والساحة والبراري
+  { x: 1300, y: 1330, zone: 'roads', difficulty: 'easy' },
+  { x: 1390, y: 1480, zone: 'roads', difficulty: 'medium' },
+  // الساحة الجنوبية الشرقية: بين المصنع والساحة والبراري
+  { x: 2300, y: 1330, zone: 'roads', difficulty: 'medium' },
+  { x: 2210, y: 1480, zone: 'roads', difficulty: 'hard' },
 ];
 
 export const CHAT_PHRASES = [
@@ -546,8 +561,6 @@ export const DIFFICULTY = {
 // تم إلغاء مفهوم "مناطق PvP" — القتال متاح في كل مكان ما عدا الساحة الآمنة.
 // (أبقينا التصدير فارغًا للتوافق مع أي كود قديم.)
 export const PVP_ZONE_IDS = new Set();
-
-export const BOT_NAMES = ['نور', 'آدم', 'سلمى', 'يوسف', 'مريم', 'عمر', 'جنى', 'زياد'];
 
 export const DEFAULT_AVATAR = {
   skin: 2,

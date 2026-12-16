@@ -133,13 +133,14 @@ const PROP_LIFT = {
   building: 26,
   shelf: 18,
   machine: 16,
+  wall: 16,
   bench: 6,
   rock: 10,
   pillar: 28,
 };
 
 // العناصر المسطحة أرضيًا (لا تُرفع).
-const FLAT_PROPS = new Set(['pad', 'holo', 'gear', 'fountain', 'skull', 'arenaCore']);
+const FLAT_PROPS = new Set(['pad', 'holo', 'gear', 'fountain', 'skull', 'arenaCore', 'gate']);
 
 function propFootprint(p) {
   switch (p.type) {
@@ -149,6 +150,7 @@ function propFootprint(p) {
     case 'rock':
       return { cx: p.x, cy: p.y, w: p.w, h: p.h };
     case 'shelf':
+    case 'wall':
       return { cx: p.x + p.w / 2, cy: p.y + p.h / 2, w: p.w, h: p.h };
     case 'pillar':
       return { cx: p.x, cy: p.y, w: 44, h: 44 };
@@ -178,10 +180,74 @@ export function drawFlatProps(ctx, cam, world, time) {
   }
 }
 
+/** قطعة سور 2.5D (بلوك حجري/رقمي بارتفاع بسيط) — الإحداثيات أعلى-يسار المستطيل. */
+function drawWallBlock(ctx, p) {
+  const { x, y, w, h } = p;
+  const color = p.color || '#38bdf8';
+  const lift = PROP_LIFT.wall;
+  ctx.save();
+  // ظل أرضي خفيف تحت الحافة السفلية
+  ctx.fillStyle = 'rgba(2,6,12,0.4)';
+  roundRect(ctx, x + 1, y + h - 9, w + 2, 13, 5);
+  ctx.fill();
+  // الوجه الأمامي (بين القاعدة والسطح المرفوع)
+  const fg = ctx.createLinearGradient(0, y + h - lift - 6, 0, y + h);
+  fg.addColorStop(0, hexA(color, 0.36));
+  fg.addColorStop(0.45, hexA(color, 0.14));
+  fg.addColorStop(1, '#060a12');
+  ctx.fillStyle = fg;
+  roundRect(ctx, x, y + h - lift - 6, w, lift + 6, 4);
+  ctx.fill();
+  // السطح العلوي المرفوع
+  const tg = ctx.createLinearGradient(0, y - lift, 0, y + h - lift);
+  tg.addColorStop(0, '#1a2438');
+  tg.addColorStop(1, '#0c1322');
+  ctx.fillStyle = tg;
+  roundRect(ctx, x, y - lift, w, h, 4);
+  ctx.fill();
+  ctx.strokeStyle = hexA(color, 0.58);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // خط إضاءة علوي بلون المنطقة
+  ctx.strokeStyle = hexA(color, 0.38);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y - lift + 3);
+  ctx.lineTo(x + w - 4, y - lift + 3);
+  ctx.stroke();
+  // فواصل بلوكات خفيفة على السطح العلوي
+  ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+  ctx.lineWidth = 1;
+  if (w >= h) {
+    const n = Math.max(1, Math.round(w / 28));
+    for (let i = 1; i < n; i++) {
+      const sx = x + (w * i) / n;
+      ctx.beginPath();
+      ctx.moveTo(sx, y - lift + 4);
+      ctx.lineTo(sx, y + h - lift - 4);
+      ctx.stroke();
+    }
+  } else {
+    const n = Math.max(1, Math.round(h / 28));
+    for (let i = 1; i < n; i++) {
+      const sy = y + (h * i) / n - lift;
+      ctx.beginPath();
+      ctx.moveTo(x + 4, sy);
+      ctx.lineTo(x + w - 4, sy);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 /** يرسم عنصرًا بارتفاع 2.5D: ظل + جسم أمامي + سطح علوي مرفوع. */
 export function drawPropBlock(ctx, p, time) {
   if (FLAT_PROPS.has(p.type)) {
     drawProp(ctx, p, time);
+    return;
+  }
+  if (p.type === 'wall') {
+    drawWallBlock(ctx, p);
     return;
   }
   const f = propFootprint(p);
@@ -385,7 +451,8 @@ export function drawZoneLabels(ctx, cam, world, time) {
   ctx.direction = 'rtl';
   for (const z of world.zones) {
     const lx = z.shape === 'circle' ? z.x : z.x + z.w / 2;
-    const ly = z.shape === 'circle' ? z.y - z.r - 34 : z.y - 26;
+    // داخل قمة الدائرة (بعيدًا عن فتحة الباب الشمالية) وفوق السور للمستطيلات
+    const ly = z.shape === 'circle' ? z.y - z.r + 64 : z.y - 64;
     if (!cam.inView(lx, ly, 260)) continue;
     ctx.globalAlpha = 0.9;
     ctx.font = `800 30px ${FONT}`;
@@ -585,6 +652,57 @@ function drawProp(ctx, p, time) {
       ctx.strokeStyle = 'rgba(148,163,184,0.35)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'gate': {
+      // أرضية البوابة المضيئة + قائمتان على طرفي الفتحة + أسهم اتجاه الدخول
+      const { x, y, angle, span, thickness, color } = p;
+      const s = p.lySign || 1;
+      const half = span / 2;
+      const halfT = thickness / 2 + 22;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      // جسر أرضي متدرّج عبر فتحة السور
+      const g = ctx.createLinearGradient(0, -halfT, 0, halfT);
+      g.addColorStop(0, hexA(color, 0));
+      g.addColorStop(0.5, hexA(color, 0.22));
+      g.addColorStop(1, hexA(color, 0));
+      ctx.fillStyle = g;
+      roundRect(ctx, -half, -halfT, span, halfT * 2, 10);
+      ctx.fill();
+      // حدّا الفتحة (قائمتا الباب)
+      ctx.lineCap = 'round';
+      for (const sx of [-half, half]) {
+        ctx.strokeStyle = hexA(color, 0.72);
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(sx, -halfT + 5);
+        ctx.lineTo(sx, halfT - 5);
+        ctx.stroke();
+        const pulse = 0.55 + 0.45 * Math.sin(time * 3 + sx * 0.05);
+        ctx.fillStyle = hexA(color, 0.2 * pulse);
+        ctx.beginPath();
+        ctx.arc(sx, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = hexA(color, 0.95);
+        ctx.beginPath();
+        ctx.arc(sx, 0, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // أسهم متحركة تشير لاتجاه الدخول للمنطقة
+      ctx.strokeStyle = hexA(color, 0.7);
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 2; i++) {
+        const cy = s * (13 + i * 15);
+        const off = Math.sin(time * 2.4 + i * 1.4) * 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-9, cy - 6 * s + off);
+        ctx.lineTo(0, cy + 4 * s + off);
+        ctx.lineTo(9, cy - 6 * s + off);
+        ctx.stroke();
+      }
       ctx.restore();
       break;
     }
@@ -1908,6 +2026,30 @@ export function drawMinimap(canvas, world, state, time) {
       ctx.fill();
       ctx.stroke();
     }
+  }
+
+  // بوابات المناطق المسوّرة (شرطات مضيئة مكان فتحات السور)
+  if (world.gates) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const g of world.gates) {
+      const tx = Math.cos(g.angle);
+      const ty = Math.sin(g.angle);
+      const half = g.width / 2 + 6;
+      ctx.strokeStyle = hexA(g.color, 0.55);
+      ctx.lineWidth = 6 / sc;
+      ctx.beginPath();
+      ctx.moveTo(g.x - tx * half, g.y - ty * half);
+      ctx.lineTo(g.x + tx * half, g.y + ty * half);
+      ctx.stroke();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2.4 / sc;
+      ctx.beginPath();
+      ctx.moveTo(g.x - tx * half, g.y - ty * half);
+      ctx.lineTo(g.x + tx * half, g.y + ty * half);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   for (const b of state.boxes) {
