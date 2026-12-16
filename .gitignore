@@ -33,3 +33,6 @@ Thumbs.db
 
 # game secrets
 .env.game.local
+
+# game spikes — مكتبة Phaser لا تُرفع (1.2MB)؛ التحميل من spikes/phaser/vendor/README.md
+game/spikes/phaser/vendor/phaser.min.js

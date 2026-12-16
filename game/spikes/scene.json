@@ -1,0 +1,25 @@
+{
+  "name": "emerald-spike",
+  "version": 1,
+  "world": { "w": 1920, "h": 1280, "tile": 64 },
+  "palette": {
+    "sky": "#07131a",
+    "grassA": "#173c2c",
+    "grassB": "#1b4633",
+    "stone": "#2c3a44",
+    "portal": "#34d399",
+    "accent": "#a7f3d0"
+  },
+  "start": { "x": 960, "y": 900 },
+  "props": [
+    { "kind": "tree", "x": 520, "y": 560, "h": 220 },
+    { "kind": "rock", "x": 1320, "y": 640, "h": 70 },
+    { "kind": "pillar", "x": 1120, "y": 420, "h": 190 },
+    { "kind": "tree", "x": 1480, "y": 900, "h": 240 },
+    { "kind": "rock", "x": 620, "y": 980, "h": 60 }
+  ],
+  "portal": { "x": 960, "y": 380, "r": 92 },
+  "quizBox": { "x": 760, "y": 760, "size": 56 },
+  "camera": { "elevationDeg": 34, "deadzoneX": 140, "deadzoneY": 100, "lerp": 0.12 },
+  "hero": { "frameW": 256, "frameH": 256, "dirs": 8, "poses": ["idle", "walk"], "scale": 0.62 }
+}
