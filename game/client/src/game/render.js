@@ -1,5 +1,6 @@
 // الرسم: العالم، الشخصيات، البورتريه، الميني‑ماب
-import { SKIN_TONES, HAIRS, OUTFITS, HATS, TRAILS, DIFFICULTY, BALANCE } from './config.js';
+import { SKIN_TONES, HAIRS, OUTFITS, HATS, TRAILS, DIFFICULTY, BALANCE, getKit } from './config.js';
+import { getPortrait } from './assets.js';
 import { clamp, hexA, lerp, roundRect } from './utils.js';
 
 const FONT = 'Cairo, "Segoe UI", Tahoma, sans-serif';
@@ -62,15 +63,6 @@ const ROADS = [
   { x1: 1800, y1: 1530, x2: 1800, y2: 1640, w: 150 },
   { x1: 1800, y1: 860, x2: 1800, y2: 760, w: 130 },
 ];
-
-export function drawWorld(ctx, cam, world, time, state) {
-  drawGround(ctx, cam, world, time, state);
-  for (const p of world.props) {
-    if (!cam.inView(p.x, p.y, 180)) continue;
-    drawProp(ctx, p, time);
-  }
-  drawZoneLabels(ctx, cam, world, time);
-}
 
 /** الأرضية الثابتة (بدون عناصر/أشخاص): تُرسم أولًا في كل إطار. */
 export function drawGround(ctx, cam, world, time, state) {
@@ -706,90 +698,97 @@ function drawProp(ctx, p, time) {
 }
 
 // ---------------- الصناديق ----------------
-export function drawBoxes(ctx, cam, boxes, time) {
-  for (const b of boxes) drawBox(ctx, cam, b, time);
-}
-
 /** صندوق واحد — يُستخدم داخل ترتيب العمق مع اللاعبين والعناصر. */
 export function drawBox(ctx, cam, b, time) {
   if (!cam.inView(b.x, b.y, 90)) return;
   const conf = DIFFICULTY[b.difficulty] || DIFFICULTY.easy;
   ctx.save();
   ctx.translate(b.x, b.y + Math.sin(time * 2 + b.bob) * 4);
-    // هالة
-    const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + b.bob);
-    if (b.active) {
-      const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 54);
-      g.addColorStop(0, hexA(conf.color, 0.28 + pulse * 0.1));
-      g.addColorStop(1, hexA(conf.color, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, 54, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // قاعدة
-    ctx.fillStyle = 'rgba(2,6,12,0.65)';
+  // هالة
+  const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + b.bob);
+  if (b.active) {
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 54);
+    g.addColorStop(0, hexA(conf.color, 0.28 + pulse * 0.1));
+    g.addColorStop(1, hexA(conf.color, 0));
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(0, 20, 26, 9, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 54, 0, Math.PI * 2);
     ctx.fill();
-    // صندوق
-    const bodyCol = b.active ? '#132238' : '#0c1220';
-    ctx.fillStyle = bodyCol;
-    roundRect(ctx, -22, -18, 44, 36, 7);
-    ctx.fill();
-    ctx.strokeStyle = b.active ? hexA(conf.color, 0.9) : 'rgba(100,116,139,0.4)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-    ctx.fillStyle = b.active ? hexA(conf.color, 0.25) : 'rgba(30,41,59,0.5)';
-    roundRect(ctx, -22, -18, 44, 13, 6);
-    ctx.fill();
-    // قفل
-    ctx.fillStyle = b.active ? hexA(conf.color, 0.95) : 'rgba(100,116,139,0.5)';
-    roundRect(ctx, -5, -11, 10, 9, 2);
-    ctx.fill();
-    ctx.strokeStyle = ctx.fillStyle;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, -12, 5, Math.PI, 0);
-    ctx.stroke();
-    // علامة
-    if (b.active) {
-      ctx.fillStyle = '#fff';
-      ctx.font = `800 16px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText('؟', 0, 9);
-    } else {
-      ctx.fillStyle = 'rgba(148,163,184,0.7)';
-      ctx.font = `700 12px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(Math.ceil(b.respawnIn || 0) + 'ث', 0, 9);
-    }
-    // نقطة الصعوبة
-    ctx.fillStyle = conf.color;
-    ctx.beginPath();
-    ctx.arc(0, -29, 3.5, 0, Math.PI * 2);
-    ctx.fill();
+  }
+  // قاعدة
+  ctx.fillStyle = 'rgba(2,6,12,0.65)';
+  ctx.beginPath();
+  ctx.ellipse(0, 20, 26, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // صندوق
+  const bodyCol = b.active ? '#132238' : '#0c1220';
+  ctx.fillStyle = bodyCol;
+  roundRect(ctx, -22, -18, 44, 36, 7);
+  ctx.fill();
+  ctx.strokeStyle = b.active ? hexA(conf.color, 0.9) : 'rgba(100,116,139,0.4)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = b.active ? hexA(conf.color, 0.25) : 'rgba(30,41,59,0.5)';
+  roundRect(ctx, -22, -18, 44, 13, 6);
+  ctx.fill();
+  // قفل
+  ctx.fillStyle = b.active ? hexA(conf.color, 0.95) : 'rgba(100,116,139,0.5)';
+  roundRect(ctx, -5, -11, 10, 9, 2);
+  ctx.fill();
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, -12, 5, Math.PI, 0);
+  ctx.stroke();
+  // علامة
+  if (b.active) {
+    ctx.fillStyle = '#fff';
+    ctx.font = `800 16px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('؟', 0, 9);
+  } else {
+    ctx.fillStyle = 'rgba(148,163,184,0.7)';
+    ctx.font = `700 12px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(Math.ceil(b.respawnIn || 0) + 'ث', 0, 9);
+  }
+  // نقطة الصعوبة
+  ctx.fillStyle = conf.color;
+  ctx.beginPath();
+  ctx.arc(0, -29, 3.5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
 // ---------------- الشخصيات ----------------
 export function drawPlayer(ctx, cam, p, time, opts = {}) {
   if (!p.alive) {
-    if (!cam.inView(p.x, p.y, 80)) return;
+    if (!cam.inView(p.x, p.y, 130)) return;
     ctx.save();
-    ctx.globalAlpha = 0.5;
-    ctx.fillStyle = 'rgba(148,163,184,0.5)';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(226,232,240,0.5)';
+    ctx.globalAlpha = 0.55;
+    // توكن رمادي متقطع مكان اللاعب الميت
+    ctx.strokeStyle = 'rgba(148,163,184,0.65)';
     ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
     ctx.beginPath();
-    ctx.moveTo(p.x - 8, p.y - 8);
-    ctx.lineTo(p.x + 8, p.y + 8);
-    ctx.moveTo(p.x + 8, p.y - 8);
-    ctx.lineTo(p.x - 8, p.y + 8);
+    ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(148,163,184,0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226,232,240,0.75)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(p.x - 9, p.y - 9);
+    ctx.lineTo(p.x + 9, p.y + 9);
+    ctx.moveTo(p.x + 9, p.y - 9);
+    ctx.lineTo(p.x - 9, p.y + 9);
+    ctx.stroke();
+    ctx.font = `700 12px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.direction = 'rtl';
+    ctx.fillStyle = 'rgba(226,232,240,0.7)';
+    ctx.fillText(p.name, p.x, p.y + 44);
     ctx.restore();
     return;
   }
@@ -820,7 +819,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   // الظل
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y + 22, 20, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(p.x, p.y + 24, 24, 8.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.translate(p.x, p.y + bob);
@@ -845,48 +844,124 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
     g.addColorStop(0, 'rgba(34,211,238,0.28)');
     g.addColorStop(1, 'rgba(34,211,238,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(18, -1.2, 110, 2.4);
+    ctx.fillRect(26, -1.2, 102, 2.4);
     ctx.restore();
   }
 
-  // السلاح
+  // السلاح — يُرسم خلف التوكن عند التصويب لأعلى حتى لا يغطي الوجه
+  const aimingUp = Math.sin(p.aimAngle) < 0;
+  if (aimingUp) {
+    ctx.save();
+    ctx.rotate(p.aimAngle);
+    drawWeapon(ctx, p.weapon || 0, time, p.overchargeUntil > (opts.now ?? 0));
+    ctx.restore();
+  }
+
+  // ---------- توكن دائري احترافي: بورتريه + إطار + حلقة صحة ----------
+  const R = BALANCE.playerRadius;
+  const accent = (getKit(p.kit) || {}).color || pal.outfit.accent;
+
+  // هالة خارجية بلون الشخصية
+  const halo = ctx.createRadialGradient(0, 0, R * 0.5, 0, 0, R + 18);
+  halo.addColorStop(0, hexA(accent, 0.34));
+  halo.addColorStop(1, hexA(accent, 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, R + 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // قاعدة داكنة تحت الصورة
+  ctx.fillStyle = 'rgba(6,11,22,0.96)';
+  ctx.beginPath();
+  ctx.arc(0, 0, R + 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // الصورة داخل دائرة
+  const portrait = tokenPortrait(p);
   ctx.save();
-  ctx.rotate(p.aimAngle);
-  drawWeapon(ctx, p.weapon || 0, time, p.overchargeUntil > (opts.now ?? 0));
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, Math.PI * 2);
+  ctx.clip();
+  if (portrait) {
+    ctx.drawImage(portrait, -R, -R, R * 2, R * 2);
+  } else {
+    ctx.fillStyle = hexA(accent, 0.22);
+    ctx.fillRect(-R, -R, R * 2, R * 2);
+  }
+  // لمعة زجاجية أعلى الصورة
+  const gloss = ctx.createLinearGradient(0, -R, 0, R * 0.4);
+  gloss.addColorStop(0, 'rgba(255,255,255,0.26)');
+  gloss.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gloss;
+  ctx.beginPath();
+  ctx.arc(0, 0, R, Math.PI, Math.PI * 2);
+  ctx.fill();
+  // تعتيم سفلي خفيف لقراءة الشارة
+  const shade = ctx.createLinearGradient(0, R * 0.05, 0, R);
+  shade.addColorStop(0, 'rgba(2,6,12,0)');
+  shade.addColorStop(1, 'rgba(2,6,12,0.45)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(-R, 0, R * 2, R);
   ctx.restore();
 
-  // الجسم
-  ctx.fillStyle = pal.outfit.color;
-  roundRect(ctx, -15, -10, 30, 30, 10);
-  ctx.fill();
-  ctx.strokeStyle = pal.outfit.accent;
-  ctx.lineWidth = 2.5;
+  // الإطار المتدرّج
+  const ring = ctx.createLinearGradient(-R, -R, R, R);
+  ring.addColorStop(0, 'rgba(255,255,255,0.95)');
+  ring.addColorStop(0.4, accent);
+  ring.addColorStop(1, 'rgba(2,6,12,0.95)');
+  ctx.strokeStyle = ring;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, R + 1.5, 0, Math.PI * 2);
   ctx.stroke();
-  // شريط الصدر
-  ctx.fillStyle = 'rgba(255,255,255,0.22)';
-  roundRect(ctx, -9, -3, 18, 4, 2);
-  ctx.fill();
-  // شعار
-  ctx.fillStyle = hexA(pal.outfit.accent, 0.8);
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(0, 9, 3.2, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(0, 0, R + 3.6, 0, Math.PI * 2);
+  ctx.stroke();
 
-  // الرأس
-  ctx.fillStyle = pal.skin.color;
+  // قوس الصحة حول الإطار
+  const hpR = R + 7.5;
+  const hpRatio = clamp(p.hp / p.maxHp, 0, 1);
+  ctx.strokeStyle = 'rgba(2,6,12,0.72)';
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(0, -18, 13, 0, Math.PI * 2);
-  ctx.fill();
-  // شعر
-  drawHair(ctx, pal.hair, time, p.aimAngle);
-  // قبعة
-  drawHat(ctx, pal.hat, time);
-  // عيون
-  ctx.fillStyle = '#0b1020';
+  ctx.arc(0, 0, hpR, 0, Math.PI * 2);
+  ctx.stroke();
+  if (hpRatio > 0.001) {
+    ctx.strokeStyle = hpRatio > 0.5 ? '#34d399' : hpRatio > 0.25 ? '#fbbf24' : '#ef4444';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, hpR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
+
+  // شارة المستوى على الإطار (أسفل يمين)
+  const lvX = R * 0.68;
   ctx.beginPath();
-  ctx.arc(-4.5, -16, 1.9, 0, Math.PI * 2);
-  ctx.arc(4.5, -16, 1.9, 0, Math.PI * 2);
+  ctx.arc(lvX, lvX, 8.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(8,14,26,0.96)';
   ctx.fill();
+  ctx.strokeStyle = hexA(accent, 0.9);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.font = `800 9px ${FONT}`;
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillText(String(p.level), lvX, lvX + 3.2);
+  ctx.restore();
+
+  // السلاح أمام التوكن (عند التصويب لأسفل/الجانب)
+  if (!aimingUp) {
+    ctx.save();
+    ctx.rotate(p.aimAngle);
+    drawWeapon(ctx, p.weapon || 0, time, p.overchargeUntil > (opts.now ?? 0));
+    ctx.restore();
+  }
 
   // حماية/مناعة
   if (opts.now != null) {
@@ -897,9 +972,9 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
       ctx.strokeStyle = `rgba(34,211,238,${pulse})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, 31, 0, Math.PI * 2);
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
       ctx.stroke();
-      const g = ctx.createRadialGradient(0, 0, 18, 0, 0, 36);
+      const g = ctx.createRadialGradient(0, 0, 20, 0, 0, 40);
       g.addColorStop(0, 'rgba(34,211,238,0)');
       g.addColorStop(0.7, 'rgba(34,211,238,0.12)');
       g.addColorStop(1, 'rgba(34,211,238,0)');
@@ -913,13 +988,13 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
       ctx.strokeStyle = `rgba(245,158,11,${0.45 + 0.25 * Math.sin(time * 9)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 27, 0, Math.PI * 2);
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
       ctx.stroke();
       for (let i = 0; i < 4; i++) {
         const a = time * 5 + (i * Math.PI) / 2;
         ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
-        ctx.arc(Math.cos(a) * 29, Math.sin(a) * 29, 1.8, 0, Math.PI * 2);
+        ctx.arc(Math.cos(a) * 34, Math.sin(a) * 34, 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -930,7 +1005,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
       ctx.setLineDash([4, 5]);
       ctx.lineDashOffset = time * 20;
       ctx.beginPath();
-      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -962,7 +1037,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
       ctx.setLineDash([6, 6]);
       ctx.lineDashOffset = -time * 30;
       ctx.beginPath();
-      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.arc(0, 0, 38, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
@@ -971,7 +1046,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.arc(0, 0, 36, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
@@ -979,53 +1054,16 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
 
   ctx.restore();
 
-  // شريط الصحة + الاسم
-  const topY = p.y - 52;
+  // الاسم تحت التوكن
+  const nameY = p.y + 52;
   ctx.save();
   ctx.textAlign = 'center';
   ctx.direction = 'rtl';
-  if (p.hp < p.maxHp - 0.5 || isSelf) {
-    const wBar = 46;
-    const ratio = clamp(p.hp / p.maxHp, 0, 1);
-    ctx.fillStyle = 'rgba(2,6,12,0.78)';
-    roundRect(ctx, p.x - wBar / 2, topY - 5, wBar, 7, 3.5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(148,163,184,0.35)';
-    ctx.lineWidth = 1;
-    roundRect(ctx, p.x - wBar / 2, topY - 5, wBar, 7, 3.5);
-    ctx.stroke();
-    if (ratio > 0.001) {
-      const hg = ctx.createLinearGradient(0, topY - 5, 0, topY + 2);
-      const base = ratio > 0.5 ? '#10b981' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
-      hg.addColorStop(0, '#ffffffcc');
-      hg.addColorStop(0.35, base);
-      hg.addColorStop(1, base);
-      ctx.fillStyle = hg;
-      roundRect(ctx, p.x - wBar / 2 + 0.5, topY - 4.5, (wBar - 1) * ratio, 6, 3);
-      ctx.fill();
-    }
-  }
   ctx.font = `700 12px ${FONT}`;
-  ctx.fillStyle = isSelf ? '#7dd3fc' : 'rgba(226,232,240,0.92)';
-  ctx.fillText(p.name, p.x, topY - 12);
-  // شارة المستوى — بجانب الاسم وليست فوقه
-  if (!p.bot) {
-    const nameW = ctx.measureText(p.name).width;
-    const bx = p.x - nameW / 2 - 19;
-    const by = topY - 23;
-    ctx.save();
-    ctx.direction = 'ltr';
-    ctx.font = `800 9px ${FONT}`;
-    ctx.fillStyle = 'rgba(15,23,42,0.92)';
-    roundRect(ctx, bx - 16, by, 32, 13, 6.5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(251,191,36,0.6)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillText('Lv' + p.level, bx, by + 10);
-    ctx.restore();
-  }
+  ctx.shadowColor = 'rgba(2,6,12,0.9)';
+  ctx.shadowBlur = 4;
+  ctx.fillStyle = isSelf ? '#7dd3fc' : 'rgba(226,232,240,0.95)';
+  ctx.fillText(p.name, p.x, nameY);
   ctx.restore();
 
   // فقاعة الكلام
@@ -1053,6 +1091,49 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
     ctx.fillText(p.chatText, bx, by + 0.5);
     ctx.restore();
   }
+}
+
+// ---------------- بورتريه التوكن ----------------
+// صورة من /portraits/<kit>.png إن وُجدت، وإلا بورتريه مرسوم من شكل الشخصية.
+const tokenPortraitCache = new Map();
+let _portraitScratch = null;
+
+function tokenPortrait(p) {
+  const img = getPortrait(p.kit);
+  if (img) return img;
+  const a = p.avatar || {};
+  const key = `${p.kit}:${a.skin}:${a.hair}:${a.outfit}:${a.hat}`;
+  let cached = tokenPortraitCache.get(key);
+  if (!cached) {
+    cached = buildTokenPortrait(a);
+    tokenPortraitCache.set(key, cached);
+  }
+  return cached;
+}
+
+function buildTokenPortrait(avatar) {
+  if (!_portraitScratch) {
+    _portraitScratch = document.createElement('canvas');
+    _portraitScratch.width = 240;
+    _portraitScratch.height = 280;
+  }
+  // drawPortrait يضبط أبعاد اللوحة حسب dpr، فنقصّ بالنسبة لا بالبكسل الثابت.
+  drawPortrait(_portraitScratch, avatar, 0, { ring: false });
+  const src = _portraitScratch;
+  const ratioW = 170 / 240;
+  const ratioH = 170 / 280;
+  const sx = 35 * (src.width / 240);
+  const sy = 22 * (src.height / 280);
+  const sw = src.width * ratioW;
+  const sh = src.height * ratioH;
+
+  const out = document.createElement('canvas');
+  out.width = 192;
+  out.height = 192;
+  const g = out.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  return out;
 }
 
 function drawWeapon(ctx, idx, time, charged) {

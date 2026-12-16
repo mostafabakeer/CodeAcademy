@@ -20,7 +20,11 @@ import {
   LOCAL_QUESTIONS,
 } from './game/config.js';
 import { drawPortrait } from './game/render.js';
+import { preloadPortraits } from './game/assets.js';
 import { randInt, uid } from './game/utils.js';
+
+// تحميل بورتريهات الشخصيات مسبقًا (تظهر داخل التوكن الدائري؛ البديل برمجي عند غيابها).
+preloadPortraits(KITS.map((k) => k.id));
 
 const $ = (id) => document.getElementById(id);
 
