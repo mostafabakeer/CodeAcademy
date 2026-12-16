@@ -113,6 +113,7 @@ import { GRADES, isContentGrade, gradeAllowed, contentVisible } from '../_shared
   type Course,
 } from '../_shared/db.ts';
 import { ipOf, loginBlocked, recordLoginFailure, recordIpFailure, clearLoginFailures, registerAllowed, recordRegister, genericRateLimit } from '../_shared/rateLimit.ts';
+import { validateExamQuestions } from '../_shared/examImport.ts';
 
 const CODE_LANGUAGES = ['javascript', 'python', 'html', 'css'];
 const TOP_GRADES = ['bac1', 'bac2', 'cs'];
@@ -226,6 +227,32 @@ function bodyText(v: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * حارس النشر: يمنع إظهار امتحان بلا أسئلة أو بأسئلة غير مكتملة.
+ * يُستخدم في toggle-hidden و PUT /exams/:id حتى لا يصل Push لامتحان مكسور.
+ */
+async function examPublishProblems(
+  examId: number,
+): Promise<{ error: string; code: string; report?: Record<string, any> } | null> {
+  const questions = await listQuestionsByExam(examId);
+  if (questions.length === 0) {
+    return { error: 'لا يمكن نشر امتحان بلا أسئلة. أضف الأسئلة أولًا.', code: 'PUBLISH_EMPTY' };
+  }
+  const check = validateExamQuestions(questions, { strict: true, checkDuplicates: false, maxQuestions: 10000 });
+  if (!check.ok) {
+    return {
+      error: 'لا يمكن نشر الامتحان: توجد أسئلة غير مكتملة (إجابة صحيحة أو خيارات).',
+      code: 'PUBLISH_INVALID',
+      report: {
+        stats: check.stats,
+        errors: check.errors.slice(0, 50),
+        warnings: check.warnings.slice(0, 50),
+      },
+    };
+  }
+  return null;
 }
 
 function getUser(c: Context<{ Variables: Variables }>): AuthUser {
@@ -1425,15 +1452,8 @@ app.post('/exams', requireAuth, requireAdmin, async (c) => {
   });
   clearBootstrapCache();
   clearLatestExamTopCache();
-  // Trigger push notification for this grade (or everyone when grade = all)
-  const examGrade = isContentGrade(b.grade) ? b.grade : 'all';
-  await background(sendPushToGrade(examGrade, {
-    title: '📝 امتحان جديد',
-    body: bodyText(b.title),
-    url: `/exams/${exam.id}`,
-    type: 'exam',
-    id: exam.id,
-  }));
+  // لا نرسل إشعارًا عند إنشاء امتحان فارغ (بلا أسئلة) — الإشعار يُرسل عند النشر
+  // بعد إضافة الأسئلة من toggle-hidden/PUT، حتى لا يفتح الطالب امتحانًا بلا أسئلة.
   return c.json({ exam });
 });
 
@@ -1445,34 +1465,43 @@ app.post('/exams/:id/toggle-hidden', requireAuth, requireAdmin, async (c) => {
   if (!exam) return c.json({ error: 'الامتحان غير موجود' }, 404);
 
   const body = await c.req.json().catch(() => ({}));
-  const isHidden = body.isHidden !== undefined ? body.isHidden : !exam.isHidden;
+  const isHidden = body.isHidden !== undefined ? body.isHidden === true : !exam.isHidden;
+
+  // حارس النشر: لا نُظهر امتحانًا بلا أسئلة أو بأسئلة ناقصة (حتى لا يُرسل Push لامتحان مكسور).
+  if (!isHidden && exam.isHidden) {
+    const problems = await examPublishProblems(id);
+    if (problems) return c.json(problems, 400);
+  }
 
   // قلب حالة الإخفاء
+  const wasHidden = !!exam.isHidden;
   const updated = await updateExam(id, {
     // examToRow يقرأ isHidden (camelCase)
     isHidden,
-    // أول إظهار يضبط تاريخ النشر، والإخفاء يمسحه حتى يعود صحيحاً عند النشر التالي.
-    publishedAt: exam.isHidden ? new Date().toISOString() : null,
+    // أول إظهار يضبط تاريخ النشر، والإخفاء يمسحه، والإظهار المتكرر يحافظ عليه.
+    publishedAt: isHidden
+      ? null
+      : (wasHidden ? new Date().toISOString() : (exam.publishedAt ?? new Date().toISOString())),
   });
   clearBootstrapCache();
   clearLatestExamTopCache();
 
-  // إرسال إشعار للطالب إذا تم إظهار الامتحان (isHidden: false)
-  if (!updated.isHidden) {
+  // إرسال إشعار فقط عند الانتقال الفعلي من مخفي إلى ظاهر (لا عند إعادة "إظهار" امتحان ظاهر).
+  if (!updated.isHidden && wasHidden) {
     const examGrade = isContentGrade(exam.grade) ? exam.grade : 'all';
     await background(sendPushToGrade(examGrade, {
-      title: '📝 امتحان معاد نشره',
-      body: `تم إظهار امتحان "${exam.title}" للطلاب مرة أخرى`,
+      title: '📝 امتحان جديد',
+      body: `تم نشر امتحان "${exam.title}"`,
       url: `/exams/${exam.id}`,
       type: 'exam',
       id: exam.id,
     }));
-  } else {
+  } else if (isHidden) {
     // يمكن إرسال إشعار بإخفاء الامتحان (اختياري)
     console.log('[api] Exam hidden:', exam.id);
   }
 
-  return c.json({ exam: updated, wasHidden: !updated.isHidden });
+  return c.json({ exam: updated, wasHidden });
 });
 
 app.put('/exams/:id', requireAuth, requireAdmin, async (c) => {
@@ -1482,6 +1511,11 @@ app.put('/exams/:id', requireAuth, requireAdmin, async (c) => {
   const b = await c.req.json().catch(() => ({}));
   // دعم كل من isHidden (camelCase) و is_hidden (للخلف)
   const nextHidden = b.isHidden !== undefined ? b.isHidden === true : (b.is_hidden !== undefined ? b.is_hidden === true : !!exam.isHidden);
+  // حارس النشر: أي تعديل ينتقل من مخفي إلى ظاهر يجب أن يمر بفحص اكتمال الأسئلة.
+  if (!nextHidden && exam.isHidden) {
+    const problems = await examPublishProblems(id);
+    if (problems) return c.json(problems, 400);
+  }
   const updated = await updateExam(id, {
     courseId: b.courseId !== undefined ? (b.courseId ? Number(b.courseId) : null) : exam.courseId,
     title: b.title !== undefined ? bodyText(b.title) : exam.title,
@@ -1501,6 +1535,17 @@ app.put('/exams/:id', requireAuth, requireAdmin, async (c) => {
   });
   clearBootstrapCache();
   clearLatestExamTopCache();
+  // إشعار عند الانتقال من مخفي إلى ظاهر عبر التعديل (نفس سلوك toggle-hidden).
+  if (!updated.isHidden && exam.isHidden) {
+    const examGrade = isContentGrade(updated.grade) ? updated.grade : 'all';
+    await background(sendPushToGrade(examGrade, {
+      title: '📝 امتحان جديد',
+      body: `تم نشر امتحان "${updated.title}"`,
+      url: `/exams/${updated.id}`,
+      type: 'exam',
+      id: updated.id,
+    }));
+  }
   return c.json({ exam: updated });
 });
 
@@ -1531,6 +1576,12 @@ app.post('/exams/:id/questions', requireAuth, requireAdmin, async (c) => {
   if (type === 'mcq' && (!Number.isInteger(correctIndex) || correctIndex < -1 || correctIndex >= options.length)) {
     return c.json({ error: 'الإجابة الصحيحة خارج نطاق الخيارات' }, 400);
   }
+  // الإضافة الفردية بلا order كانت تُسجّل 0 لكل سؤال (ترتيب غير مضمون).
+  // الآن نضع آخر ترتيب + 1 تلقائيًا، مع احترام order المُرسل إن وُجد.
+  const requestedOrder = b.order === undefined || b.order === null || b.order === '' ? null : Number(b.order);
+  const order = typeof requestedOrder === 'number' && Number.isInteger(requestedOrder) && requestedOrder >= 0
+    ? requestedOrder
+    : (await listQuestionsByExam(examId)).reduce((max, question) => Math.max(max, Number(question.order) || 0), 0) + 1;
   const question = await createQuestion({
     examId,
     type,
@@ -1542,10 +1593,117 @@ app.post('/exams/:id/questions', requireAuth, requireAdmin, async (c) => {
     image: bodyText(b.image),
     explanation: bodyText(b.explanation),
     explanationEn: bodyText(b.explanationEn),
-    order: Number(b.order) || 0,
+    order,
   });
   clearBootstrapCache();
   return c.json({ question });
+});
+
+/* =================== استيراد/استبدال أسئلة الامتحان (دفعة واحدة) =================== */
+
+app.post('/exams/:id/questions/import', requireAuth, requireAdmin, async (c) => {
+  const examId = Number(c.req.param('id'));
+  if (!Number.isInteger(examId) || examId <= 0) return c.json({ error: 'رقم الامتحان غير صحيح' }, 400);
+  const exam = await findExamById(examId);
+  if (!exam) return c.json({ error: 'الامتحان غير موجود' }, 404);
+
+  const b = await c.req.json().catch(() => ({}));
+  if (!isRecord(b)) return c.json({ error: 'بيانات الاستيراد غير صحيحة' }, 400);
+  if (b.mode !== undefined && b.mode !== 'replace' && b.mode !== 'append') {
+    return c.json({ error: 'طريقة الاستيراد يجب أن تكون replace أو append' }, 400);
+  }
+
+  const mode = b.mode === 'append' ? 'append' : 'replace';
+  const dryRun = b.dryRun === true;
+  const strict = b.strict !== false;
+  const force = b.force === true;
+  const expectedCount = b.expectedCount === undefined || b.expectedCount === null || b.expectedCount === ''
+    ? undefined
+    : Number(b.expectedCount);
+  if (expectedCount !== undefined && (!Number.isInteger(expectedCount) || expectedCount < 0)) {
+    return c.json({ error: 'عدد الأسئلة المتوقع غير صحيح' }, 400);
+  }
+
+  const validation = validateExamQuestions(b.questions, { strict, expectedCount });
+  const report = {
+    examId,
+    mode,
+    dryRun,
+    strict,
+    ...validation.stats,
+    errors: validation.errors,
+    warnings: validation.warnings,
+  };
+
+  if (!validation.ok) {
+    return c.json({ error: 'الاستيراد فيه أخطاء — راجع التقرير', code: 'IMPORT_INVALID', report }, 400);
+  }
+
+  if (dryRun) return c.json({ report });
+
+  if (mode === 'replace') {
+    if (!exam.isHidden && !force) {
+      return c.json({
+        error: 'الامتحان منشور. أخفِه أولًا أو أرسل force=true',
+        code: 'EXAM_PUBLISHED',
+        report,
+      }, 409);
+    }
+    const [results, submissions] = await Promise.all([
+      sb.from('exam_results').select('user_id', { count: 'exact', head: true }).eq('exam_id', examId),
+      sb.from('exam_submissions').select('id', { count: 'exact', head: true }).eq('exam_id', examId),
+    ]);
+    const attempts = (results.count ?? 0) + (submissions.count ?? 0);
+    if (attempts > 0 && !force) {
+      return c.json({
+        error: `الامتحان له ${attempts} محاولة/نتيجة سابقة. الاستبدال قد يؤثر على النتائج — أرسل force=true للمتابعة`,
+        code: 'EXAM_HAS_ATTEMPTS',
+        report,
+      }, 409);
+    }
+  }
+
+  const { data, error } = await sb.rpc('replace_exam_questions', {
+    p_exam_id: examId,
+    p_questions: validation.questions,
+    p_mode: mode,
+  });
+
+  if (error) {
+    console.error('[api] replace_exam_questions:', error.message);
+    return c.json({ error: 'تعذّر حفظ الأسئلة، ولم يتم تغيير أي شيء', code: 'IMPORT_FAILED' }, 500);
+  }
+
+  clearBootstrapCache();
+  clearLatestExamTopCache();
+  const row = Array.isArray(data) ? data[0] : data;
+  return c.json({
+    report: { ...report, dryRun: false, errors: [], warnings: validation.warnings },
+    result: {
+      examId,
+      questionsCount: Number(row?.questions_count ?? validation.questions.length),
+    },
+  });
+});
+
+app.delete('/exams/:id/questions', requireAuth, requireAdmin, async (c) => {
+  const examId = Number(c.req.param('id'));
+  if (!Number.isInteger(examId) || examId <= 0) return c.json({ error: 'رقم الامتحان غير صحيح' }, 400);
+  const exam = await findExamById(examId);
+  if (!exam) return c.json({ error: 'الامتحان غير موجود' }, 404);
+  if (!exam.isHidden && c.req.query('force') !== '1') {
+    return c.json({ error: 'أخفِ الامتحان أولًا أو أضف force=1', code: 'EXAM_PUBLISHED' }, 409);
+  }
+
+  const { data, error } = await sb.rpc('delete_exam_questions', { p_exam_id: examId });
+  if (error) {
+    console.error('[api] delete_exam_questions:', error.message);
+    return c.json({ error: 'تعذّر حذف الأسئلة' }, 500);
+  }
+  clearBootstrapCache();
+  clearLatestExamTopCache();
+  const row = Array.isArray(data) ? data[0] : data;
+  return c.json({ ok: true, deleted: Number(row?.deleted_count ?? 0) });
 });
 
 app.put('/questions/:id', requireAuth, requireAdmin, async (c) => {

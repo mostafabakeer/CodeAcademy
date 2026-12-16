@@ -1,0 +1,45 @@
+{
+  "exam": {
+    "title": "امتحان تجريبي",
+    "titleEn": "Sample exam",
+    "courseId": 2,
+    "grade": "bac2",
+    "passingScore": 70,
+    "timeLimit": 10,
+    "allowRetake": true
+  },
+  "questions": [
+    {
+      "order": 1,
+      "type": "mcq",
+      "points": 1,
+      "text": "ما ناتج ٢ + ٣؟",
+      "textEn": "What is 2 + 3?",
+      "options": [
+        { "text": "٤", "textEn": "4" },
+        { "text": "٥", "textEn": "5" },
+        { "text": "٦", "textEn": "6" },
+        { "text": "٧", "textEn": "7" }
+      ],
+      "correctIndex": 1,
+      "explanation": "",
+      "explanationEn": ""
+    },
+    {
+      "order": 2,
+      "type": "mcq",
+      "points": 1,
+      "text": "ما عاصمة مصر؟",
+      "textEn": "What is the capital of Egypt?",
+      "options": [
+        { "text": "الإسكندرية", "textEn": "Alexandria" },
+        { "text": "القاهرة", "textEn": "Cairo" },
+        { "text": "الجيزة", "textEn": "Giza" },
+        { "text": "أسوان", "textEn": "Aswan" }
+      ],
+      "correctIndex": 1,
+      "explanation": "",
+      "explanationEn": ""
+    }
+  ]
+}

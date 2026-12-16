@@ -39,9 +39,33 @@ interface Question {
   correctIndex: number;
   explanation?: string;
   explanationEn?: string;
+  image?: string;
 }
 
-const emptyExam = { courseId: 0, title: '', titleEn: '', passingScore: 50, timeLimit: 0, order: 0, grade: 'all', allowRetake: false, isHidden: false };
+interface ImportIssue {
+  index: number;
+  field: string;
+  message: string;
+}
+interface ImportReport {
+  examId: number;
+  mode: 'replace' | 'append';
+  dryRun: boolean;
+  strict: boolean;
+  total: number;
+  mcq: number;
+  essay: number;
+  answered: number;
+  unanswered: number;
+  optionCounts?: Record<string, number>;
+  duplicateExact?: number;
+  duplicateText?: number;
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+  result?: { examId: number; questionsCount: number };
+}
+
+const emptyExam = { courseId: 0, title: '', titleEn: '', passingScore: 50, timeLimit: 0, order: 0, grade: 'all', allowRetake: false, isHidden: true };
 
 export default function ExamsAdmin() {
   const { t, lang } = useLang();
@@ -61,6 +85,14 @@ export default function ExamsAdmin() {
   const [qEditing, setQEditing] = useState<Question | null>(null);
   const [qForm, setQForm] = useState({ type: 'mcq' as 'mcq' | 'essay', points: 1, text: '', textEn: '', options: ['', '', '', ''], optionsEn: ['', '', '', ''], correctIndex: 0, explanation: '', explanationEn: '' });
   const [qError, setQError] = useState('');
+  // استيراد/تصدير الأسئلة
+  const [importExam, setImportExam] = useState<Exam | null>(null);
+  const [importText, setImportText] = useState('');
+  const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
+  const [importForce, setImportForce] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState('');
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -142,6 +174,108 @@ export default function ExamsAdmin() {
       load();
     } catch (e) {
       setError((e as Error).message);
+    }
+  };
+
+  const openImport = (e: Exam) => {
+    setImportExam(e);
+    setImportText('');
+    setImportMode('replace');
+    setImportForce(false);
+    setImportError('');
+    setImportReport(null);
+  };
+
+  const parseImportQuestions = (): unknown[] => {
+    const parsed: unknown = JSON.parse(importText);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { questions?: unknown[] }).questions)) {
+      return (parsed as { questions: unknown[] }).questions;
+    }
+    throw new Error(t('admin.importParseError'));
+  };
+
+  const runImport = async (dryRun: boolean) => {
+    if (!importExam) return;
+    setImportBusy(true);
+    setImportError('');
+    setImportReport(null);
+    try {
+      const questions = parseImportQuestions();
+      const res = await api<{ report: ImportReport; result?: { examId: number; questionsCount: number } }>(
+        `/api/exams/${importExam.id}/questions/import`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            questions,
+            mode: importMode,
+            dryRun,
+            strict: true,
+            expectedCount: questions.length,
+            force: importForce,
+          }),
+        },
+      );
+      setImportReport({ ...res.report, result: res.result });
+      if (!dryRun) {
+        await loadQuestions(importExam.id);
+        await load();
+      }
+    } catch (err) {
+      const apiError = err as Error & { response?: { report?: ImportReport } };
+      setImportError(apiError.message);
+      if (apiError.response?.report) setImportReport(apiError.response.report);
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      setImportText(await file.text());
+      setImportError('');
+      setImportReport(null);
+    } catch (err) {
+      setImportError((err as Error).message);
+    }
+  };
+
+  const exportQuestions = async (e: Exam) => {
+    try {
+      const d = await api<{ questions: Question[] }>(`/api/admin/exams/${e.id}/questions`);
+      const payload = {
+        exam: {
+          title: e.title,
+          titleEn: e.titleEn,
+          courseId: e.courseId,
+          grade: e.grade,
+          passingScore: e.passingScore,
+          timeLimit: e.timeLimit,
+          allowRetake: !!e.allowRetake,
+        },
+        questions: d.questions.map((q, index) => ({
+          order: index + 1,
+          type: q.type,
+          points: q.points,
+          text: q.text,
+          textEn: q.textEn,
+          options: q.options,
+          correctIndex: q.correctIndex,
+          explanation: q.explanation ?? '',
+          explanationEn: q.explanationEn ?? '',
+          image: q.image ?? '',
+        })),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `exam-${e.id}-questions.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError((err as Error).message);
     }
   };
 
@@ -264,6 +398,28 @@ export default function ExamsAdmin() {
     }
   };
 
+  const clearQuestions = async () => {
+    if (!qmExam) return;
+    if (!(await confirmDialog({ title: t('common.delete'), message: t('admin.clearQuestionsConfirm'), danger: true, confirmText: t('common.delete') }))) return;
+    try {
+      await run(
+        {
+          key: `exam:clear-questions:${qmExam.id}`,
+          label: t('admin.clearQuestions'),
+          kind: 'delete',
+          successMessage: t('admin.clearQuestionsDone'),
+        },
+        async () => {
+          await api(`/api/exams/${qmExam.id}/questions`, { method: 'DELETE' });
+          await loadQuestions(qmExam.id);
+          await load();
+        },
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const courseName = (id: number | null) => {
     const c = courses.find((x) => x.id === id);
     return c ? (lang === 'ar' ? c.title : c.titleEn) : '—';
@@ -308,9 +464,15 @@ export default function ExamsAdmin() {
                   )}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-2 sm:flex sm:shrink-0">
+                <div className="grid grid-cols-3 gap-2 sm:flex sm:shrink-0">
                   <button onClick={() => openQuestions(e)} className="btn-ghost-fire rounded-lg px-2 py-2.5 text-xs font-bold sm:px-3 sm:py-1 touch-target">
                     {t('admin.questions')}
+                  </button>
+                  <button onClick={() => openImport(e)} className="btn-ghost-fire rounded-lg px-2 py-2.5 text-xs font-bold sm:px-3 sm:py-1 touch-target">
+                    {t('admin.importQuestions')}
+                  </button>
+                  <button onClick={() => exportQuestions(e)} className="btn-ghost-fire rounded-lg px-2 py-2.5 text-xs font-bold sm:px-3 sm:py-1 touch-target">
+                    {t('admin.exportQuestions')}
                   </button>
                   <button onClick={() => editExam(e)} className="btn-ghost-fire rounded-lg px-2 py-2.5 text-xs font-bold sm:px-3 sm:py-1 touch-target">
                     {t('common.edit')}
@@ -404,7 +566,12 @@ export default function ExamsAdmin() {
             {t('exam.essaySection')}: {questions.filter((question) => question.type === 'essay').reduce((sum, question) => sum + question.points, 0)} {t('admin.maxPoints')}
           </p>
         )}
-        <div className="mb-4 flex justify-end">
+        <div className="mb-4 flex items-center justify-end gap-2">
+          {!!qmExam?.isHidden && questions.length > 0 && (
+            <button onClick={clearQuestions} className="rounded-xl border border-fire-500/40 px-3 py-2 text-xs font-bold text-fire-300">
+              {t('admin.clearQuestions')}
+            </button>
+          )}
           <button onClick={openNewQ} className="btn-fire rounded-xl px-4 py-2 text-sm font-bold text-white">
             + {t('admin.addQuestion')}
           </button>
@@ -540,6 +707,118 @@ export default function ExamsAdmin() {
             {t('common.save')}
           </button>
         </form>
+      </Modal>
+
+      {/* استيراد أسئلة الامتحان */}
+      <Modal
+        open={!!importExam}
+        onClose={() => setImportExam(null)}
+        title={importExam ? `${t('admin.importTitle')} - ${lang === 'ar' ? importExam.title : importExam.titleEn}` : ''}
+      >
+        <div className="space-y-4">
+          <p className="rounded-xl border border-ink-600 bg-ink-900 px-4 py-3 text-sm text-gray-300">
+            {t('admin.importHint')}
+          </p>
+          {importExam && !importExam.isHidden && (
+            <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              {t('admin.importPublishedHint')}
+            </p>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-center rounded-xl border border-ink-600 bg-ink-900 px-4 py-3 text-sm font-bold text-gray-300 hover:border-fire-500/50">
+              {t('admin.importFile')}
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => importFile(e.target.files?.[0])}
+              />
+            </label>
+            <select
+              className="input-fire rounded-xl px-4 py-2.5"
+              value={importMode}
+              onChange={(e) => setImportMode(e.target.value === 'append' ? 'append' : 'replace')}
+            >
+              <option value="replace">{t('admin.importModeReplace')}</option>
+              <option value="append">{t('admin.importModeAppend')}</option>
+            </select>
+          </div>
+          <textarea
+            dir="ltr"
+            className="input-fire w-full rounded-xl px-4 py-2.5 font-mono text-xs"
+            rows={10}
+            placeholder='{"questions":[...]}'
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+          />
+          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3">
+            <input
+              type="checkbox"
+              checked={importForce}
+              onChange={(e) => setImportForce(e.target.checked)}
+              className="h-4 w-4 accent-fire-500"
+            />
+            <span className="text-sm font-semibold text-amber-200">{t('admin.importForce')}</span>
+          </label>
+          {importError && <div className="rounded-xl border border-fire-500/40 bg-fire-950/40 px-4 py-2 text-sm text-fire-300">{importError}</div>}
+          {importReport && (
+            <div className="space-y-2 rounded-xl border border-ink-600 bg-ink-900 p-4 text-sm">
+              <div className="flex flex-wrap gap-2 text-xs font-bold">
+                <span className="rounded-full bg-ink-700 px-2 py-1">{t('admin.importExpected')}: {importReport.total}</span>
+                <span className="rounded-full bg-emerald-500/15 px-2 py-1 text-emerald-300">{t('admin.importAnswered')}: {importReport.answered}</span>
+                {importReport.unanswered > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-2 py-1 text-amber-300">{t('admin.importUnanswered')}: {importReport.unanswered}</span>
+                )}
+                {!!importReport.duplicateText && (
+                  <span className="rounded-full bg-amber-500/15 px-2 py-1 text-amber-300">{t('admin.importWarnings')}: {importReport.duplicateText}</span>
+                )}
+              </div>
+              {importReport.errors.length > 0 ? (
+                <div>
+                  <p className="mb-1 font-bold text-fire-300">{t('admin.importErrors')} ({importReport.errors.length})</p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs text-fire-200">
+                    {importReport.errors.slice(0, 30).map((issue, index) => (
+                      <li key={index}>[{issue.index}] {issue.field}: {issue.message}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="font-bold text-emerald-300">{t('admin.importOk')}</p>
+              )}
+              {importReport.warnings.length > 0 && (
+                <details className="text-xs text-amber-200">
+                  <summary className="cursor-pointer font-bold">{t('admin.importWarnings')} ({importReport.warnings.length})</summary>
+                  <ul className="mt-1 max-h-32 space-y-1 overflow-auto">
+                    {importReport.warnings.slice(0, 30).map((issue, index) => (
+                      <li key={index}>[{issue.index}] {issue.field}: {issue.message}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {importReport.result && (
+                <p className="font-bold text-emerald-300">{t('admin.importDone', { count: importReport.result.questionsCount })}</p>
+              )}
+            </div>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={importBusy || !importText.trim()}
+              onClick={() => runImport(true)}
+              className="btn-ghost-fire rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50"
+            >
+              {t('admin.importDryRun')}
+            </button>
+            <button
+              type="button"
+              disabled={importBusy || !importText.trim()}
+              onClick={() => runImport(false)}
+              className="btn-fire rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {importBusy ? t('common.loading') : t('admin.importRun')}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

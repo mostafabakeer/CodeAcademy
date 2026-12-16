@@ -938,7 +938,12 @@ function questionToRow(q: Partial<Question>): Record<string, any> {
 }
 
 export async function listQuestionsByExam(examId: number): Promise<Question[]> {
-  const { data } = await sb.from('questions').select('*').eq('exam_id', examId).order('order', { ascending: true });
+  const { data } = await sb
+    .from('questions')
+    .select('*')
+    .eq('exam_id', examId)
+    .order('order', { ascending: true })
+    .order('id', { ascending: true });
   return (data ?? []).map(questionFromRow);
 }
 
