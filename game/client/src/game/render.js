@@ -68,14 +68,14 @@ const ROADS = [
 export function drawGround(ctx, cam, world, time, state) {
   const W = world.w;
   const H = world.h;
-  ctx.fillStyle = '#04060d';
+  ctx.fillStyle = '#050912';
   ctx.fillRect(-4000, -4000, 12000, 12000);
 
-  // أرضية العالم
+  // أرضية العالم — كحلي هادئ يتوسطه توهج خفيف
   const grd = ctx.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 2400);
-  grd.addColorStop(0, '#0a1526');
-  grd.addColorStop(0.6, '#060b17');
-  grd.addColorStop(1, '#03060d');
+  grd.addColorStop(0, '#0d1a2e');
+  grd.addColorStop(0.6, '#070d1a');
+  grd.addColorStop(1, '#04070f');
   ctx.fillStyle = grd;
   ctx.fillRect(0, 0, W, H);
 
@@ -86,14 +86,14 @@ export function drawGround(ctx, cam, world, time, state) {
   for (const r of ROADS) {
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(13,26,46,0.95)';
+    ctx.strokeStyle = 'rgba(14,26,46,0.95)';
     ctx.lineWidth = r.w;
     ctx.beginPath();
     ctx.moveTo(r.x1, r.y1);
     ctx.lineTo(r.x2, r.y2);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(34,211,238,0.14)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(79,209,224,0.11)';
+    ctx.lineWidth = 2.5;
     ctx.setLineDash([26, 26]);
     ctx.lineDashOffset = -time * 40;
     ctx.beginPath();
@@ -108,8 +108,8 @@ export function drawGround(ctx, cam, world, time, state) {
   ctx.textAlign = 'center';
   for (const d of world.decor) {
     if (!cam.inView(d.x, d.y, 40)) continue;
-    ctx.globalAlpha = d.a * (0.7 + 0.3 * Math.sin(time * d.v + d.x));
-    ctx.fillStyle = '#38bdf8';
+    ctx.globalAlpha = d.a * (0.62 + 0.28 * Math.sin(time * d.v + d.x));
+    ctx.fillStyle = '#4a7fa8';
     ctx.font = `${d.s}px "Cairo", monospace`;
     ctx.fillText(d.text, d.x, d.y);
   }
@@ -187,36 +187,36 @@ function drawWallBlock(ctx, p) {
   const lift = PROP_LIFT.wall;
   ctx.save();
   // ظل أرضي خفيف تحت الحافة السفلية
-  ctx.fillStyle = 'rgba(2,6,12,0.4)';
-  roundRect(ctx, x + 1, y + h - 9, w + 2, 13, 5);
+  ctx.fillStyle = 'rgba(2,6,12,0.38)';
+  roundRect(ctx, x + 1, y + h - 8, w + 2, 12, 5);
   ctx.fill();
   // الوجه الأمامي (بين القاعدة والسطح المرفوع)
   const fg = ctx.createLinearGradient(0, y + h - lift - 6, 0, y + h);
-  fg.addColorStop(0, hexA(color, 0.36));
-  fg.addColorStop(0.45, hexA(color, 0.14));
-  fg.addColorStop(1, '#060a12');
+  fg.addColorStop(0, hexA(color, 0.3));
+  fg.addColorStop(0.45, hexA(color, 0.12));
+  fg.addColorStop(1, '#070b15');
   ctx.fillStyle = fg;
   roundRect(ctx, x, y + h - lift - 6, w, lift + 6, 4);
   ctx.fill();
   // السطح العلوي المرفوع
   const tg = ctx.createLinearGradient(0, y - lift, 0, y + h - lift);
-  tg.addColorStop(0, '#1a2438');
-  tg.addColorStop(1, '#0c1322');
+  tg.addColorStop(0, '#1b2740');
+  tg.addColorStop(1, '#0d1424');
   ctx.fillStyle = tg;
   roundRect(ctx, x, y - lift, w, h, 4);
   ctx.fill();
-  ctx.strokeStyle = hexA(color, 0.58);
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = hexA(color, 0.5);
+  ctx.lineWidth = 1.5;
   ctx.stroke();
   // خط إضاءة علوي بلون المنطقة
-  ctx.strokeStyle = hexA(color, 0.38);
+  ctx.strokeStyle = hexA(color, 0.42);
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(x + 4, y - lift + 3);
   ctx.lineTo(x + w - 4, y - lift + 3);
   ctx.stroke();
   // فواصل بلوكات خفيفة على السطح العلوي
-  ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+  ctx.strokeStyle = 'rgba(148,163,184,0.11)';
   ctx.lineWidth = 1;
   if (w >= h) {
     const n = Math.max(1, Math.round(w / 28));
@@ -304,24 +304,24 @@ function drawAtmosphere(ctx, W, H, time) {
   // شعاع ضوء سماوي يمرّ ببطء عبر العالم
   const bx = ((time * 34) % (W + 900)) - 450;
   const beam = ctx.createLinearGradient(bx, 0, bx + 760, H);
-  beam.addColorStop(0, 'rgba(34,211,238,0)');
-  beam.addColorStop(0.5, 'rgba(34,211,238,0.045)');
-  beam.addColorStop(1, 'rgba(34,211,238,0)');
+  beam.addColorStop(0, 'rgba(79,209,224,0)');
+  beam.addColorStop(0.5, 'rgba(79,209,224,0.028)');
+  beam.addColorStop(1, 'rgba(79,209,224,0)');
   ctx.fillStyle = beam;
   ctx.fillRect(0, 0, W, H);
 
   // هالة حمراء خافتة في الوسط (هوية DR)
   const halo = ctx.createRadialGradient(W / 2, H / 2, 500, W / 2, H / 2, 2100);
-  halo.addColorStop(0, 'rgba(225,29,49,0.045)');
-  halo.addColorStop(1, 'rgba(225,29,49,0)');
+  halo.addColorStop(0, 'rgba(229,72,77,0.032)');
+  halo.addColorStop(1, 'rgba(229,72,77,0)');
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, W, H);
 
   // ضباب أرضي متحرك خفيف
   const fogY = H * 0.5 + Math.sin(time * 0.15) * 300;
   const fog = ctx.createRadialGradient(W / 2, fogY, 200, W / 2, fogY, 1600);
-  fog.addColorStop(0, 'rgba(56,189,248,0.03)');
-  fog.addColorStop(1, 'rgba(56,189,248,0)');
+  fog.addColorStop(0, 'rgba(79,209,224,0.018)');
+  fog.addColorStop(1, 'rgba(79,209,224,0)');
   ctx.fillStyle = fog;
   ctx.fillRect(0, 0, W, H);
   ctx.restore();
@@ -335,7 +335,7 @@ function drawGrid(ctx, cam, time) {
   const y1 = cam.y + cam.vh / 2 / cam.scale + step;
   ctx.save();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(56,189,248,0.055)';
+  ctx.strokeStyle = 'rgba(79,209,224,0.04)';
   ctx.beginPath();
   for (let x = x0; x <= x1; x += step) {
     ctx.moveTo(x, y0);
@@ -347,8 +347,8 @@ function drawGrid(ctx, cam, time) {
   }
   ctx.stroke();
   // خطوط رئيسية متحركة
-  ctx.strokeStyle = 'rgba(34,211,238,0.10)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(79,209,224,0.07)';
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   const big = 450;
   const bx0 = Math.floor(x0 / big) * big;
@@ -368,52 +368,52 @@ function drawGrid(ctx, cam, time) {
 function drawZoneFloor(ctx, z, time) {
   ctx.save();
   const pulse = 0.5 + 0.5 * Math.sin(time * 1.1 + z.x * 0.01);
-  const glow = 0.10 + pulse * 0.05;
+  const glow = 0.055 + pulse * 0.03;
   if (z.shape === 'circle') {
     const g = ctx.createRadialGradient(z.x, z.y, z.r * 0.15, z.x, z.y, z.r);
-    g.addColorStop(0, hexA(z.color, 0.07));
-    g.addColorStop(0.75, hexA(z.floor, 0.9));
-    g.addColorStop(1, hexA(z.color, 0.16));
+    g.addColorStop(0, hexA(z.color, 0.045));
+    g.addColorStop(0.75, hexA(z.floor, 0.96));
+    g.addColorStop(1, hexA(z.color, 0.13));
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = hexA(z.color, 0.55);
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = hexA(z.color, 0.42);
     ctx.beginPath();
     ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.lineWidth = 14;
-    ctx.strokeStyle = hexA(z.color, glow * 0.8);
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = hexA(z.color, glow * 0.9);
     ctx.beginPath();
-    ctx.arc(z.x, z.y, z.r + 6, 0, Math.PI * 2);
+    ctx.arc(z.x, z.y, z.r + 5, 0, Math.PI * 2);
     ctx.stroke();
     // حلقات داخلية
     ctx.setLineDash([8, 18]);
     ctx.lineDashOffset = time * 12;
-    ctx.strokeStyle = hexA(z.color, 0.22);
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = hexA(z.color, 0.16);
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(z.x, z.y, z.r * 0.62, 0, Math.PI * 2);
     ctx.stroke();
   } else {
     roundRect(ctx, z.x, z.y, z.w, z.h, 26);
     const g = ctx.createLinearGradient(z.x, z.y, z.x, z.y + z.h);
-    g.addColorStop(0, hexA(z.floor, 0.96));
-    g.addColorStop(0.5, hexA(z.floor, 0.72));
-    g.addColorStop(1, hexA(z.floor, 0.95));
+    g.addColorStop(0, hexA(z.floor, 0.98));
+    g.addColorStop(0.5, hexA(z.floor, 0.8));
+    g.addColorStop(1, hexA(z.floor, 0.97));
     ctx.fillStyle = g;
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = hexA(z.color, 0.5);
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = hexA(z.color, 0.4);
     ctx.stroke();
-    ctx.lineWidth = 12;
-    ctx.strokeStyle = hexA(z.color, glow * 0.55);
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = hexA(z.color, glow * 0.7);
     ctx.stroke();
     // زوايا مضيئة
-    ctx.strokeStyle = hexA(z.color, 0.9);
-    ctx.lineWidth = 5;
-    const s = 42;
+    ctx.strokeStyle = hexA(z.color, 0.8);
+    ctx.lineWidth = 4;
+    const s = 34;
     const corners = [
       [z.x, z.y, 1, 1],
       [z.x + z.w, z.y, -1, 1],
@@ -454,13 +454,31 @@ export function drawZoneLabels(ctx, cam, world, time) {
     // داخل قمة الدائرة (بعيدًا عن فتحة الباب الشمالية) وفوق السور للمستطيلات
     const ly = z.shape === 'circle' ? z.y - z.r + 64 : z.y - 64;
     if (!cam.inView(lx, ly, 260)) continue;
-    ctx.globalAlpha = 0.9;
-    ctx.font = `800 30px ${FONT}`;
-    ctx.fillStyle = hexA(z.color, 0.5);
-    ctx.fillText(z.name, lx, ly);
-    ctx.font = `600 14px ${FONT}`;
-    ctx.fillStyle = 'rgba(200,216,240,0.32)';
-    ctx.fillText(z.desc, lx, ly + 24);
+    // شارة عنوان أنيقة (pill) بدل نص عائم قد يتقاطع مع الـ HUD
+    ctx.save();
+    ctx.direction = 'rtl';
+    ctx.font = `800 19px ${FONT}`;
+    const tw = ctx.measureText(z.name).width;
+    const pw = tw + 30;
+    const ph = 27;
+    roundRect(ctx, lx - pw / 2, ly - 19, pw, ph, 13);
+    ctx.fillStyle = 'rgba(6, 11, 22, 0.66)';
+    ctx.fill();
+    ctx.strokeStyle = hexA(z.color, 0.34);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = hexA(z.color, 0.92);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(z.name, lx, ly - 5.5);
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    ctx.font = `600 11.5px ${FONT}`;
+    ctx.fillStyle = 'rgba(190,206,232,0.6)';
+    ctx.textAlign = 'center';
+    ctx.fillText(z.desc, lx, ly + 22);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -529,31 +547,45 @@ function drawProp(ctx, p, time) {
     case 'building': {
       const { x, y, w, h, color } = p;
       ctx.save();
-      ctx.fillStyle = 'rgba(4,8,16,0.6)';
-      roundRect(ctx, x - w / 2 + 8, y - h / 2 + 12, w, h, 12);
+      ctx.fillStyle = 'rgba(2,6,12,0.5)';
+      roundRect(ctx, x - w / 2 + 6, y - h / 2 + 12, w, h, 12);
       ctx.fill();
       const g = ctx.createLinearGradient(0, y - h / 2, 0, y + h / 2);
-      g.addColorStop(0, '#111a2e');
-      g.addColorStop(1, '#0a1222');
+      g.addColorStop(0, '#16233c');
+      g.addColorStop(0.55, '#0f1a2f');
+      g.addColorStop(1, '#0a1324');
       ctx.fillStyle = g;
       roundRect(ctx, x - w / 2, y - h / 2, w, h, 12);
       ctx.fill();
-      ctx.strokeStyle = hexA(color, 0.75);
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = hexA(color, 0.62);
+      ctx.lineWidth = 2;
       ctx.stroke();
-      // شاشة
-      ctx.fillStyle = hexA(color, 0.22);
-      roundRect(ctx, x - w / 2 + 16, y - h / 2 + 12, w - 32, 22, 6);
+      // شريط علوي زجاجي
+      ctx.fillStyle = hexA(color, 0.14);
+      roundRect(ctx, x - w / 2 + 14, y - h / 2 + 10, w - 28, 22, 6);
       ctx.fill();
-      ctx.fillStyle = hexA(color, 0.9);
+      ctx.strokeStyle = hexA(color, 0.28);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // مؤشر حالة صغير أعلى الشريط
+      ctx.fillStyle = hexA(color, 0.95);
+      ctx.beginPath();
+      ctx.arc(x - w / 2 + 25, y - h / 2 + 21, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      // شاشة العنوان بنص فاتح واضح
+      ctx.fillStyle = '#eef4ff';
       ctx.font = `800 15px ${FONT}`;
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.direction = 'rtl';
-      ctx.fillText(p.label, x, y + 13);
-      // هوائي
-      ctx.fillStyle = hexA(color, 0.9);
-      ctx.beginPath();
-      ctx.arc(x + w / 2 - 18, y - h / 2 + 8, 3.5, 0, Math.PI * 2);
+      ctx.shadowColor = 'rgba(2,6,12,0.8)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(p.label, x, y - h / 2 + 22);
+      ctx.shadowBlur = 0;
+      ctx.textBaseline = 'alphabetic';
+      // خط تأكيد سفلي بلون المبنى
+      ctx.fillStyle = hexA(color, 0.5);
+      roundRect(ctx, x - w / 2 + 16, y + h / 2 - 14, Math.max(24, Math.min(w - 32, w * 0.42)), 4, 2);
       ctx.fill();
       ctx.restore();
       break;
@@ -825,32 +857,39 @@ export function drawBox(ctx, cam, b, time) {
   // هالة
   const pulse = 0.5 + 0.5 * Math.sin(time * 2.4 + b.bob);
   if (b.active) {
-    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 54);
-    g.addColorStop(0, hexA(conf.color, 0.28 + pulse * 0.1));
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 52);
+    g.addColorStop(0, hexA(conf.color, 0.2 + pulse * 0.07));
     g.addColorStop(1, hexA(conf.color, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(0, 0, 54, 0, Math.PI * 2);
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
     ctx.fill();
   }
   // قاعدة
-  ctx.fillStyle = 'rgba(2,6,12,0.65)';
+  ctx.fillStyle = 'rgba(2,6,12,0.55)';
   ctx.beginPath();
-  ctx.ellipse(0, 20, 26, 9, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 20, 25, 8.5, 0, 0, Math.PI * 2);
   ctx.fill();
-  // صندوق
-  const bodyCol = b.active ? '#132238' : '#0c1220';
-  ctx.fillStyle = bodyCol;
-  roundRect(ctx, -22, -18, 44, 36, 7);
+  // صندوق بتدرج
+  const bodyG = ctx.createLinearGradient(0, -18, 0, 18);
+  if (b.active) {
+    bodyG.addColorStop(0, '#1a2c48');
+    bodyG.addColorStop(1, '#0d1829');
+  } else {
+    bodyG.addColorStop(0, '#121b2d');
+    bodyG.addColorStop(1, '#080d18');
+  }
+  ctx.fillStyle = bodyG;
+  roundRect(ctx, -22, -18, 44, 36, 8);
   ctx.fill();
-  ctx.strokeStyle = b.active ? hexA(conf.color, 0.9) : 'rgba(100,116,139,0.4)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = b.active ? hexA(conf.color, 0.8) : 'rgba(100,116,139,0.32)';
+  ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.fillStyle = b.active ? hexA(conf.color, 0.25) : 'rgba(30,41,59,0.5)';
-  roundRect(ctx, -22, -18, 44, 13, 6);
+  ctx.fillStyle = b.active ? hexA(conf.color, 0.18) : 'rgba(30,41,59,0.45)';
+  roundRect(ctx, -22, -18, 44, 13, 7);
   ctx.fill();
   // قفل
-  ctx.fillStyle = b.active ? hexA(conf.color, 0.95) : 'rgba(100,116,139,0.5)';
+  ctx.fillStyle = b.active ? hexA(conf.color, 0.9) : 'rgba(100,116,139,0.45)';
   roundRect(ctx, -5, -11, 10, 9, 2);
   ctx.fill();
   ctx.strokeStyle = ctx.fillStyle;
@@ -860,20 +899,20 @@ export function drawBox(ctx, cam, b, time) {
   ctx.stroke();
   // علامة
   if (b.active) {
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = '#eef4ff';
     ctx.font = `800 16px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText('؟', 0, 9);
   } else {
-    ctx.fillStyle = 'rgba(148,163,184,0.7)';
+    ctx.fillStyle = 'rgba(148,163,184,0.62)';
     ctx.font = `700 12px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText(Math.ceil(b.respawnIn || 0) + 'ث', 0, 9);
   }
   // نقطة الصعوبة
-  ctx.fillStyle = conf.color;
+  ctx.fillStyle = hexA(conf.color, b.active ? 1 : 0.6);
   ctx.beginPath();
-  ctx.arc(0, -29, 3.5, 0, Math.PI * 2);
+  ctx.arc(0, -28, 3.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -1172,16 +1211,26 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
 
   ctx.restore();
 
-  // الاسم تحت التوكن
-  const nameY = p.y + 52;
+  // الاسم تحت التوكن — شارة pill صغيرة لقراءة أوضح
+  const nameY = p.y + 51;
   ctx.save();
+  ctx.font = `700 11.5px ${FONT}`;
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.direction = 'rtl';
-  ctx.font = `700 12px ${FONT}`;
-  ctx.shadowColor = 'rgba(2,6,12,0.9)';
-  ctx.shadowBlur = 4;
-  ctx.fillStyle = isSelf ? '#7dd3fc' : 'rgba(226,232,240,0.95)';
-  ctx.fillText(p.name, p.x, nameY);
+  const nw = ctx.measureText(p.name).width;
+  const pw = nw + 16;
+  const ph = 18;
+  roundRect(ctx, p.x - pw / 2, nameY - ph / 2, pw, ph, 9);
+  ctx.fillStyle = isSelf ? 'rgba(8, 22, 38, 0.82)' : 'rgba(6, 11, 22, 0.72)';
+  ctx.fill();
+  if (isSelf) {
+    ctx.strokeStyle = 'rgba(79, 209, 224, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.fillStyle = isSelf ? '#8fe3ee' : '#dbe6f8';
+  ctx.fillText(p.name, p.x, nameY + 0.5);
   ctx.restore();
 
   // فقاعة الكلام
@@ -2006,16 +2055,16 @@ export function drawMinimap(canvas, world, state, time) {
   const ox = (cw - world.w * sc) / 2;
   const oy = (ch - world.h * sc) / 2;
 
-  ctx.fillStyle = 'rgba(4,8,16,0.85)';
+  ctx.fillStyle = 'rgba(7,13,26,0.94)';
   ctx.fillRect(0, 0, cw, ch);
   ctx.save();
   ctx.translate(ox, oy);
   ctx.scale(sc, sc);
 
   for (const z of world.zones) {
-    ctx.fillStyle = hexA(z.color, 0.16);
-    ctx.strokeStyle = hexA(z.color, 0.5);
-    ctx.lineWidth = 3 / sc;
+    ctx.fillStyle = hexA(z.color, 0.2);
+    ctx.strokeStyle = hexA(z.color, 0.62);
+    ctx.lineWidth = 2.6 / sc;
     if (z.shape === 'circle') {
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
@@ -2036,7 +2085,7 @@ export function drawMinimap(canvas, world, state, time) {
       const tx = Math.cos(g.angle);
       const ty = Math.sin(g.angle);
       const half = g.width / 2 + 6;
-      ctx.strokeStyle = hexA(g.color, 0.55);
+      ctx.strokeStyle = hexA(g.color, 0.7);
       ctx.lineWidth = 6 / sc;
       ctx.beginPath();
       ctx.moveTo(g.x - tx * half, g.y - ty * half);
@@ -2056,7 +2105,7 @@ export function drawMinimap(canvas, world, state, time) {
     if (!b.active) continue;
     ctx.fillStyle = (DIFFICULTY[b.difficulty] || DIFFICULTY.easy).color;
     ctx.beginPath();
-    ctx.arc(b.x, b.y, 2.1 / sc, 0, Math.PI * 2);
+    ctx.arc(b.x, b.y, 2.6 / sc, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -2079,12 +2128,17 @@ export function drawMinimap(canvas, world, state, time) {
     ctx.arc(p.x, p.y, (self ? 3.4 : 2.6) / sc, 0, Math.PI * 2);
     ctx.fill();
     if (self) {
-      ctx.strokeStyle = '#22d3ee';
-      ctx.lineWidth = 1.2 / sc;
+      ctx.strokeStyle = '#4fd1e0';
+      ctx.lineWidth = 1.1 / sc;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 5.6 / sc, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 5.4 / sc, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
   ctx.restore();
+
+  // إطار داخلي خفيف يوحّد الميني ماب
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, cw - 1, ch - 1);
 }
