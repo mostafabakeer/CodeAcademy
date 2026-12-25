@@ -345,7 +345,7 @@ node game/tests/live-multi.mjs
   إلى ~`(1632, 1246)` ثم يتقارب مع الاستيفاء.
 - **لم يتحقق** في هذا الاختبار: اتصال WebRTC **مباشر** (بدون relay) — لأن متصفح بيئة التطوير
   المدمج (Electron/Chrome 152) لا يجمع أي ICE candidates (`c=IN IP4 0.0.0.0`، 0 مرشحين).
-  يحتاج اختبارًا في Chrome/Edge/Firefox حقيقي (خطوات §10).
+  يحتاج اختبارًا في Chrome/Edge/Firefox حقيقي (خطوات §11).
 
 ### 9.4 اختبارات جسر المنصة ← اللعبة (Phase 4أ)
 
@@ -367,15 +367,87 @@ node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket
   غير قابل للتخمين عبر `/api/register`)، والدخول التاني يعيد نفس البروفايل بدون إنشاء،
   و`/api/register` بالـ PIN لا يستطيع ادعاء الحساب (401 `bad_pin`)، والحساب الموقوف → 403.
 
-**اختبار حي محلي** (ضد `wrangler dev` 8787 + `mock-supabase` 54399، بعد `npm run build` في
-`game/client`): تذكرة موقّعة بـ `BRIDGE_TOKEN` من `.dev.vars` → `/api/auth/platform` يرجع 200
-`created:true` ثم `created:false` بنفس البروفايل، توكن اللعبة يعمل على `/api/me`، التذاكر
-التالفة/المنتهية/تذكرة الأدمن → 401، والبروفايل في الـ DB بـ `pin_hash` من نوع `hmac$`،
-والـ bundle المخدوم (`index-CryR-z3g.js`) يحتوي معالجة `/api/auth/platform` و`pt`.
+**اختبار حي محلي** (`game/tests/live-platform.mjs`، ضد `wrangler dev` 8787 + `mock-supabase`
+54399، بعد `npm run build` في `game/client`) → **ALL PASSED (0 failures)**: تذكرة موقّعة بـ
+`BRIDGE_TOKEN` من `.dev.vars` لمعرّف جديد + اسم عربي «أحمد علي» grade 12 → `/api/auth/platform`
+يرجع 200 `created:true` ثم `created:false` بنفس البروفايل، توكن اللعبة يعمل على `/api/me`،
+`WS /ws` يرجع `welcome` بالاسم المشتق و`welcome.p2p`، التذاكر التالفة → 401 `ticket_invalid`،
+و`/api/register` بالاسم المشتق وPIN 1234 → 401 `bad_pin` (لا يمكن ادعاء الحساب). والـ bundle
+المخدوم (`index-zgcApJS1.js`) يحتوي معالجة `/api/auth/platform` ورسالة الخطأ العربية. تفاصيل
+اختبار المتصفح المدمج في §10.7.
 
 ---
 
-## 10. اختبار WebRTC المباشر في متصفح حقيقي (خطوات)
+## 10. جسر المنصة (Phase 4a) — دخول اللاعب من الموقع بضغطة زر
+
+> حالة هذا القسم: **منفَّذ محليًا على الفرع `p2p/webrtc` وغير منشور.** لم يُعدّل الإنتاج ولم يُنشر أي Worker.
+
+### 10.1 الفكرة
+
+بدل ما الطالب يكتب اسم مستخدم + PIN يدويًا داخل اللعبة، زر «🎮 العب» في موقع CodeAcademy (المسجّل دخول)
+يطلب تذكرة لعب قصيرة العمر من Worker الموقع ثم يفتح اللعبة على `<GAME_ORIGIN>/?pt=<ticket>`.
+العميل يقرأ `pt` ويمسحه من شريط العنوان (`history.replaceState`) ثم يستبدلها بجلسة لعبة تلقائيًا.
+مسار الاسم+PIN القديم يبقى كما هو (fallback/حسابات مستقلة).
+
+### 10.2 التذكرة (Play Ticket)
+
+- الشكل: `<base64url(payload)>.<HMAC-SHA256(BRIDGE_TOKEN, payloadB64)>` (نفس أسلوب توقيع تذكرة أدمن اللعبة).
+- الحمولة: `{ typ:'play', uid, name, grade, exp }` حيث `uid` = معرّف الطالب في المنصة، `name` = الاسم الكامل، `grade` = 10/11/12 (أو 11 افتراضيًا)، `exp` = وقت انتهاء (90 ثانية).
+- التحقق في اللعبة: توقيع صحيح + `typ==='play'` + `exp` صالح وغير بعيد جدًا + `uid` بنمط آمن.
+
+### 10.3 نقاط النهاية
+
+**على منصة CodeAcademy** (`src/worker.js`، دالة `gamePlayLink`):
+- `GET/POST /api/game/play-ticket` (يتطلب جلسة منصة صالحة).
+- المسار الأساسي (لو `BRIDGE_TOKEN` مضبوط على المنصة): يتحقق من الطالب عبر `SUPABASE_FN_BASE + '/auth/me'` بنفس كوكي/Authorization الطلب، يرفض غير المصرّح/الموقوف، ثم يوقّع التذكرة محليًا ويرجع `{ ok:true, url:"<GAME_ORIGIN>/?pt=<ticket>" }`.
+- fallback (لو `BRIDGE_TOKEN` غير مضبوط على المنصة): يستدعي `GAME_ORIGIN + '/api/auth/platform/bridge'` بكوكي المنصة.
+
+**على لعبة دكتور كود** (`game/worker/src/api.js`):
+- `POST /api/auth/platform` (عام): يتحقق من التذكرة ويُنشئ/يجد حساب لعبة مربوطًا بالمنصة ثم يرجع JWT لعبة.
+- `POST /api/auth/platform/bridge` (عام، احتياطي): يتحقق من كوكي المنصة عند `MAIN_ORIGIN + '/api/auth/me'` الثابت (مثل SSO الأدمن)، يرفض الموقوف، ويوقّع تذكرة لعب.
+
+### 10.4 ربط الحساب وهوية اللاعب
+
+- اسم مستخدم اللعبة (هوية السيرفر/WS) يُشتق حتميًا وغير قابل للتخمين:
+  `platformUsername(env, uid) = "p" + أول 12 hex من HMAC-SHA256(GAME_JWT_SECRET || BRIDGE_TOKEN, "platform:<uid>")`
+  (13 حرفًا، يطابق `^[A-Za-z0-9_]{3,16}$`).
+- عند أول دخول: إنشاء بروفايل `game.profiles` بهذا الاسم مع `pin_hash = hashPin(randomHex(32), pepper)` (PIN عشوائي غير قابل للتخمين؛ مسار `/api/register` يقبل 4–6 أرقام فقط لذلك لا يمكن ادعاء الحساب). مع تسوية سباق إنشاء مزدوج.
+- عند تكرار الدخول: يُعاد نفس الحساب (`created:false`).
+- حساب محظور (`banned`) → 403.
+- الاسم العربي/المعروض للاعبين الآخرين يأتي من `displayName` (حمولة التذكرة) ويُحفظ محليًا كـ `profile.name` ويُرسل كـ `username` لحزمة دخول WS؛ هوية السيرفر تبقى الاسم المشتق.
+- التوكن: `signToken({ pid, name: profile.username, auth:'platform' }, GAME_JWT_SECRET)`.
+
+### 10.5 العميل (اللعبة)
+
+`game/client/src/main.js`:
+- `takePlatformTicket()`: يقرأ `?pt=` ويمسحه من الرابط.
+- `enterWithPlatformTicket(ticket)`: POST `/api/auth/platform` → عند النجاح `startGame({ token, room:'main', username: displayName, platform:true })`؛ عند الفشل يعرض رسالة عربية واضحة في `#menu-error` (خصوصًا `ticket_invalid` = «انتهت صلاحية الدخول...»)، ويُبقي قائمة الدخول اليدوية.
+
+### 10.6 واجهة المنصة
+
+- `client/src/lib/gameAdmin.ts`: دالة مشتركة `openGameWithTicket` + `openGameAdmin()` (كما قبل) + `openGamePlay()` (`/api/game/play-ticket`).
+- `client/src/components/Navbar.tsx`: زر «🎮 العب» للمستخدم المسجّل (ديسكتوب بجانب الاسم + موبايل).
+- i18n: `nav.play` / `nav.playHint` في `client/src/i18n/ar.ts` و`client/src/i18n/en.ts`.
+- إصلاح داعم في اللعبة: `readB64urlJson` في `game/worker/src/admin.js` يفك base64url كـ UTF-8 (لأن الأسماء العربية في التذكرة كانت تتشوّه عند فك latin1).
+
+### 10.7 ما تم التحقق منه فعليًا
+
+- **اختبارات وحدة Node (مقفلة/حتمية):** `node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket.test.mjs` → **8/8 ناجحة** (توقيع/رفض التذكرة، ثبات وخصوصية الاسم المشتق، مسار `/api/auth/platform` كامل مع Supabase REST وهمي: إنشاء/إعادة استخدام/رفض تذكرة تالفة/رفض محظور/منع ادعاء الحساب عبر `/api/register` PIN 1234، ومسار `/api/auth/platform/bridge` يتحقق من MAIN_ORIGIN الثابت).
+- **عدم كسر P2P:** `game/tests/net.test.mjs` → **18/18 ناجحة** بعد تعديل `admin.js`/تصدير الدوال المشتركة.
+- **اختبار حي محلي (wrangler dev + mock-supabase):** `node game/tests/live-platform.mjs http://127.0.0.1:8787` → **ALL PASSED (0 failures)**: دخول بتذكرة موقعة بـ BRIDGE_TOKEN لـ uid جديد + اسم عربي «أحمد علي» grade 12 ⇒ 200 `created:true` + اسم مشتق صحيح + توكن؛ تكرار ⇒ `created:false` ونفس `profile.id`؛ `GET /api/me` بالتوكن ⇒ 200 نفس البروفايل؛ WS `/ws?room=qa-plat-*` ⇒ `welcome` وفيه `you.name === username` المشتق و`p2p` موجود؛ تذكرة تالفة ⇒ 401 `ticket_invalid`؛ `/api/register` بنفس الاسم وPIN 1234 ⇒ 401 `bad_pin`.
+- **بناء اللعبة:** `cd game/client && npm run build` ✅ (bundle يحتوي مسار `/api/auth/platform` ورسالة الخطأ العربية).
+- **اختبار متصفح مدمج (OpenCode/Electron، محلي):** فتح `http://127.0.0.1:8787/?pt=<تذكرة صالحة>` ⇒ دخل اللعبة تلقائيًا (بدون قائمة)، `window.__game.player.name === 'أحمد علي'`، `window.__net.status().wsOpen === true`، `connMode === 'online'`، والرابط أصبح بدون `pt`. فتح `?pt=bad.ticket` ⇒ بقيت القائمة ظاهرة ورسالة «انتهت صلاحية الدخول من المنصة — ارجع للموقع واضغط «العب» تاني...» و`pt` اتشال من الرابط. فتح تاب ثالث بتذكرة لاعب مختلف («سارة محمد») ⇒ دخل تلقائيًا، وتاب أحمد ظهر فيه remote player اسمه «سارة محمد» (presence/WS؛ نقل الحركة في هذا المتصفح المدمج يظل محصورًا بحدود WebRTC المذكورة في §12/§9.3).
+- **Typecheck المنصة:** `cd client && npm run typecheck` (`tsc --noEmit`) ✅ بعد تعديلات `gameAdmin.ts`/`Navbar.tsx`/i18n.
+
+### 10.8 ما لم يُتحقق بعد
+
+- نشر Workers (الموقع/اللعبة) أو لمس الإنتاج — **لم يتم** (يحتاج إذنًا).
+- التأكد أن `BRIDGE_TOKEN` مضبوط على Worker الموقع الإنتاجي (وإلا سيُستخدم مسار fallback عبر `/api/auth/platform/bridge` الذي يعتمد على `MAIN_ORIGIN` + كوكي المنصة).
+- اختبار المتصفح الحقيقي (Chrome/Edge/Firefox) لمسار `?pt=` + WebRTC المباشر (ICE) — غير مُنفّذ هنا.
+- تمرير/استخدام grade/الاسم المعروض في UI اللعبة بشكل أوسع (حاليًا يُخزّن في الملف الشخصي المحلي ويُرسل كاسم الدخول؛ ربطه ببروفايل السيرفر/التقدم موضوع Phase 4b).
+- لا يوجد اختبار E2E آلي لزر «العب» داخل واجهة المنصة React (تم التحقق من typecheck + wiring الكود فقط).
+
+## 11. اختبار WebRTC المباشر في متصفح حقيقي (خطوات)
 
 1. `cd game/client && npm run build` ثم شغّل `wrangler dev` محليًا من `game/worker` (كما في §9.2)
    مع `mock-supabase` (أو Supabase B).
@@ -394,7 +466,7 @@ node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket
 
 ---
 
-## 11. الحدود الحالية والمخاطر (بصراحة)
+## 12. الحدود الحالية والمخاطر (بصراحة)
 
 1. **اللعب الجماعي الحقيقي غير موصول بعد:** اللاعبون البعيدون يُعرضون ويتحركون، لكن الأسئلة
    والصناديق والمكافآت والقتال بين اللاعبين لسه محلية. بروتوكول الـ DO القديم
@@ -417,7 +489,7 @@ node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket
 
 ---
 
-## 12. الخطوات التالية (مقترحة)
+## 13. الخطوات التالية (مقترحة)
 
 - **Phase 4أ — جسر المنصة ودخول اللاعب ✅ (منفَّذ محليًا، غير منشور):** تذكرة لعب موقّعة بـ
   `BRIDGE_TOKEN` من الموقع (`GET /api/game/play-ticket`، مع مسار احتياطي عبر
@@ -435,7 +507,7 @@ node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket
 
 ---
 
-## 13. مرجع سريع للأوامر
+## 14. مرجع سريع للأوامر
 
 ```powershell
 # اختبارات الوحدة
@@ -450,8 +522,9 @@ node game\tests\mock-supabase.mjs 54399
 cd D:\CodeAcademy\game\worker
 npx wrangler dev --ip 127.0.0.1 --port 8787 --var SUPABASE_URL:http://127.0.0.1:54399
 
-# الاختبار الحي
+# الاختبارات الحية
 node game\tests\live-multi.mjs
+node game\tests\live-platform.mjs http://127.0.0.1:8787
 
 # بعد إعادة البناء: لازم إعادة تشغيل wrangler dev وإلا الأصول الجديدة ترجع 404
 ```

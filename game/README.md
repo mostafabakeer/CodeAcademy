@@ -90,7 +90,7 @@ npx wrangler dev     # http://localhost:8787
 - **الحد الحالي:** اللاعبون البعيدون طبقة عرض فقط (حركة + اسم + شكل)؛ الأسئلة والمكافآت والقتال الجماعي لسه محليين، وWebRTC المباشر لم يُختبر بعد في متصفح حقيقي (اتأكد relay فقط في المتصفح المدمج).
 - **الدخول من المنصة (Phase 4أ، محلي غير منشور):** زر «🎮 العب» في موقع المنصة للطالب المسجّل يطلب `GET /api/game/play-ticket` → تذكرة موقّعة قصيرة العمر (90 ثانية) → `<GAME>/?pt=<ticket>` → `POST /api/auth/platform` → جلسة لعبة تلقائية لحساب مربوط بالطالب بدون PIN (والدخول بالـ PIN باقٍ للحسابات المستقلة). يحتاج `BRIDGE_TOKEN` متطابقًا على الـ Workerين (أو المسار الاحتياطي عبر `MAIN_ORIGIN`) و`GAME_ORIGIN` على موقع المنصة.
 - **التوثيق الكامل** (البروتوكول، الثوابت، نتائج الاختبارات، خطوات اختبار WebRTC): [`docs/P2P-NETWORKING.md`](docs/P2P-NETWORKING.md).
-- **الاختبارات:** `game/tests/net.test.mjs` (18 اختبار وحدة) و`game/tests/platform-ticket.test.mjs` (8 اختبارات لجسر المنصة) و`game/tests/live-multi.mjs` (8 عملاء WS ضد `wrangler dev` محلي) و`game/tests/mock-supabase.mjs`.
+- **الاختبارات:** `game/tests/net.test.mjs` (18 اختبار وحدة) و`game/tests/platform-ticket.test.mjs` (8 اختبارات لجسر المنصة) و`game/tests/live-multi.mjs` (8 عملاء WS ضد `wrangler dev` محلي) و`game/tests/live-platform.mjs` (فحص حي لجسر المنصة) و`game/tests/mock-supabase.mjs`.
 
 ---
 
