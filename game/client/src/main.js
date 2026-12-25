@@ -58,6 +58,69 @@ let game = null;
 let menuVisible = false;
 let menuRaf = 0;
 let bgRaf = 0;
+let onlineBusy = false;
+
+const ONLINE_PREF_KEY = 'drc_online_pref';
+
+/* ============ الوضع أونلاين (تجريبي — P2P/WebRTC) ============ */
+function onlineErrorText(res) {
+  const code = res && res.error;
+  switch (code) {
+    case 'network':
+      return 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت أو جرّب تاني.';
+    case 'username_invalid':
+      return 'للأونلاين: اسم المستخدم لازم إنجليزي 3–16 حرف/رقم/_ فقط.';
+    case 'pin_invalid':
+      return 'الـ PIN لازم 4–6 أرقام.';
+    case 'grade_invalid':
+      return 'اختر الصف الدراسي.';
+    case 'bad_pin':
+      return 'الـ PIN غلط لحساب موجود بنفس الاسم.';
+    case 'pin_locked': {
+      const until = res.until ? new Date(res.until) : null;
+      return until && !isNaN(until)
+        ? `الحساب مقفول مؤقتًا بعد محاولات خاطئة — جرّب بعد ${until.toLocaleTimeString('ar-EG')}.`
+        : 'الحساب مقفول مؤقتًا بعد محاولات خاطئة.';
+    }
+    case 'banned':
+      return 'الحساب موقوف — راجع المعلّم.';
+    default:
+      return 'تعذّر تسجيل الدخول للسيرفر — جرّب تاني.';
+  }
+}
+
+async function onlineRegister(username, pin, grade) {
+  let res;
+  try {
+    res = await fetch('/api/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, pin, grade }),
+    });
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) return { ok: false, error: data.error || 'server', until: data.until };
+  return data;
+}
+
+function setEnterBusy(busy) {
+  onlineBusy = busy;
+  const btn = $('menu-enter');
+  if (!btn) return;
+  btn.disabled = busy;
+  btn.textContent = busy ? '⏳ جاري الدخول للسيرفر...' : '🚀 ادخل عالم دكتور كود';
+}
+
+function syncOnlineNote() {
+  const cb = $('menu-online');
+  const note = $('menu-online-note');
+  if (!cb || !note) return;
+  note.textContent = cb.checked
+    ? 'اتصال مباشر P2P (WebRTC) — استخدم اسم مستخدم إنجليزي 3–16 حرف/رقم/_ ونفس الـ PIN. أول مرة = إنشاء حساب تلقائي.'
+    : 'فعّل الخيار للعب مع اللاعبين القريبين منك (تجريبي).';
+}
 
 /* ============ التحميل ============ */
 function loadProfile() {
@@ -335,13 +398,44 @@ function hideMenu() {
 }
 
 /* ============ بدء اللعبة ============ */
-function enterWorld() {
+async function enterWorld() {
+  if (onlineBusy) return;
   const nameInput = $('menu-name');
   const pinInput = $('menu-pin');
   const err = $('menu-error');
   const name = (nameInput.value || '').trim();
   const pin = (pinInput.value || '').trim();
   const grade = Number($('menu-grade').value) || 11;
+  const wantOnline = !!$('menu-online')?.checked;
+
+  if (wantOnline) {
+    // الوضع أونلاين: اسم المستخدم الإنجليزي + PIN (نفس قواعد /api/register)
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) {
+      err.textContent = 'للأونلاين: اسم المستخدم لازم إنجليزي 3–16 حرف/رقم/_ (بدون مسافات أو حروف عربية).';
+      nameInput.focus();
+      return;
+    }
+    if (!/^\d{4,6}$/.test(pin)) {
+      err.textContent = 'الرقم السري لازم يكون 4–6 أرقام.';
+      pinInput.focus();
+      return;
+    }
+    err.textContent = 'جاري الاتصال بالسيرفر...';
+    setEnterBusy(true);
+    const res = await onlineRegister(name, pin, grade);
+    setEnterBusy(false);
+    if (!res.ok) {
+      err.textContent = onlineErrorText(res);
+      return;
+    }
+    err.textContent = '';
+    profile.name = name;
+    profile.grade = grade;
+    persistLocal();
+    audio.ui();
+    startGame({ token: res.token, room: 'main', username: name, created: !!res.created });
+    return;
+  }
 
   if (name.length < 2) {
     err.textContent = 'اكتب اسمك (حرفين على الأقل).';
@@ -386,7 +480,7 @@ function quickPlay() {
   startGame();
 }
 
-function startGame() {
+function startGame(netCfg = null) {
   hideMenu();
   $('game').classList.remove('hidden');
   audio.ensure();
@@ -395,6 +489,7 @@ function startGame() {
     canvas,
     profile,
     audio,
+    net: netCfg && netCfg.token ? netCfg : null,
     onLeave: (snap) => {
       profile = { ...profile, ...snap };
       persistLocal();
@@ -431,8 +526,20 @@ function init() {
     audio.ui();
   });
 
-  $('menu-enter').addEventListener('click', enterWorld);
+  $('menu-enter').addEventListener('click', () => { enterWorld(); });
   $('menu-quick').addEventListener('click', quickPlay);
+  const onlineCb = $('menu-online');
+  if (onlineCb) {
+    try {
+      onlineCb.checked = localStorage.getItem(ONLINE_PREF_KEY) === '1';
+    } catch { /* ignore */ }
+    onlineCb.addEventListener('change', () => {
+      try { localStorage.setItem(ONLINE_PREF_KEY, onlineCb.checked ? '1' : '0'); } catch { /* ignore */ }
+      syncOnlineNote();
+      audio.ui();
+    });
+    syncOnlineNote();
+  }
   $('menu-random').addEventListener('click', () => {
     const outfits = profile.unlockedOutfits.length ? profile.unlockedOutfits : [...FREE_OUTFITS];
     profile.avatar = {

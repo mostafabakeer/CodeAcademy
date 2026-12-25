@@ -1,6 +1,7 @@
 import { verifyToken } from './auth.js';
 import { restJson, rpc } from './db.js';
 import { roomSettingsFromRows } from './game-settings.js';
+import { P2P, recomputeGroups, handleSignal, handleRelay, iceServers } from './signaling.js';
 
 // ============================================================================
 // عالم دكتور كود — غرفة العالم ثنائي الأبعاد (Durable Object)
@@ -235,6 +236,9 @@ function newPlayerState(pid, name, stats) {
     alive: true, respawnAt: 0,
     sessionId: null, sessionEndsAt: 0,
     joined: now,
+    // P2P: آخر قائمة جيران مُرسلة للعميل + وقت آخر حضور خشن
+    p2pPeers: [],
+    lastPosAt: 0,
   };
 }
 
@@ -258,6 +262,10 @@ export class GameRoom {
     this.locked = false;
     this.sinceFlush = 0;
     this.rate = new Map();
+    // P2P signaling / relay state (in-memory — يُصفَّر مع hibernation بأمان)
+    this.sigRate = new Map();
+    this.rlyRate = new Map();
+    this.p2p = { recomputeAt: 0, signal: 0, relay: 0, groupChanges: 0 };
 
     // состояние العالم
     this.arena = { active: false, nextAt: nowMs() + 90_000, remaining: 0, duration: ARENA_DURATION_SEC, radius: ARENA_RADIUS_MAX, participants: new Set(), lastTick: 0, winner: null };
@@ -487,6 +495,10 @@ export class GameRoom {
         },
         settings: this.settings,
         players,
+        p2p: {
+          ...this.p2p,
+          activePeers: this.online().reduce((n, e) => n + ((e.st.p2pPeers && e.st.p2pPeers.length) || 0), 0),
+        },
         now: nowMs(),
       }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
     }
@@ -604,9 +616,20 @@ export class GameRoom {
       players: this.snapshot(pid), count: this.onlineCount(), capacity: this.capacity(),
       boxes: this.boxes.map(b => ({ id: b.id, x: b.x, y: b.y, zone: b.zone, difficulty: b.difficulty, active: b.active })),
       arena: { active: this.arena.active, remaining: Math.max(0, this.arena.remaining), radius: this.arena.radius },
+      // إعدادات P2P: الإشارة والـ ICE فقط — الحركة تمشي peer-to-peer.
+      p2p: {
+        on: true,
+        proto: P2P.PROTOCOL,
+        maxPeers: P2P.MAX_PEERS,
+        radius: P2P.RADIUS_IN,
+        exitRadius: P2P.RADIUS_OUT,
+        ice: iceServers(this.env),
+        peers: st.p2pPeers || [],
+      },
     });
     this.broadcast({ t: 'join', p: { id: st.pid, name: st.name, x: st.x, y: st.y, avatar: st.avatar, level: st.level } }, pid);
     this.broadcastCount();
+    recomputeGroups(this, now, true);
     await this.ensureTick();
   }
 
@@ -668,6 +691,9 @@ export class GameRoom {
     // 3) الحلبة: بدء/تقلّص/نهاية
     if (this.arena.active) await this.updateArena(now);
     else if (this.settings.pvpEnabled && this.onlineCount() > 0 && now >= this.arena.nextAt) this.startArenaLocked(now);
+
+    // 4) مجموعات P2P القريبة (مُقيّدة بـ RECOMPUTE_MS داخل recomputeGroups)
+    if (this.onlineCount() > 0) recomputeGroups(this, now);
   }
 
   async alarm() {
@@ -704,8 +730,11 @@ export class GameRoom {
     try { ws.serializeAttachment({ pid, queued: true, gone: true }); } catch {}
     try { ws.close(4002, 'session_end'); } catch {}
     st.alive = false;
+    this.sigRate.delete(pid);
+    this.rlyRate.delete(pid);
     this.broadcast({ t: 'leave', id: pid });
     this.broadcastCount();
+    recomputeGroups(this, nowMs(), true);
   }
 
   // ---------------------------------------------------------------- arena
@@ -908,8 +937,11 @@ export class GameRoom {
           st.x = res.x; st.y = res.y;
           st.angle = Number(msg.angle) || st.angle;
           st.lastMoveAt = now;
+          st.lastPosAt = now;
           this.save(ws, meta);
+          // مسار قديم (mv): نبثه للتوافق فقط؛ العميل الجديد يستخدم 'pos' الخشن + WebRTC.
           this.broadcast({ t: 'p', id: st.pid, x: st.x, y: st.y, angle: st.angle }, st.pid);
+          recomputeGroups(this, now);
           break;
         }
         case 'interact': {
@@ -1080,6 +1112,35 @@ export class GameRoom {
           this.broadcast({ t: 'say', id: st.pid, i: index, name: st.name });
           break;
         }
+        // ---- P2P: حضور خشن (1 هرتز) — بدون بث لكل الغرفة، فقط لتحديث المجموعة القريبة.
+        case 'pos': {
+          if (!st.alive) return;
+          const x = Number(msg.x), y = Number(msg.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+          if (x < 0 || x > WORLD_W || y < 0 || y > WORLD_H) return;
+          // حد أمان فضفاض: يسمح بتأخير الشبكة والتلعثم لكن يرفض القفزات المستحيلة.
+          const dt = clamp((now - (st.lastPosAt || now)) / 1000, 0, 5);
+          const maxStep = SPEED_BASE * 2.4 * dt + 220;
+          const jump = Math.hypot(x - st.x, y - st.y);
+          if (jump > maxStep) return; // نتجاهل القراءة الشاذة بهدوء (الحضور الخشن مش لعبة)
+          st.x = x; st.y = y;
+          st.angle = Number(msg.angle) || st.angle;
+          st.lastMoveAt = now;
+          st.lastPosAt = now;
+          this.save(ws, meta);
+          recomputeGroups(this, now);
+          break;
+        }
+        // ---- P2P: تمرير إشارة WebRTC (offer/answer/ice/bye) بين اللاعبين.
+        case 'sig': {
+          handleSignal(this, ws, meta, msg, now);
+          break;
+        }
+        // ---- P2P: relay احتياطي محدود (فقط عند فشل الاتصال المباشر).
+        case 'rly': {
+          handleRelay(this, ws, meta, msg, now);
+          break;
+        }
         case 'ping':
           this.send(ws, { t: 'pong', at: now, sessionEndsAt: st.sessionEndsAt || 0 });
           break;
@@ -1115,9 +1176,12 @@ export class GameRoom {
 
     if (st) await this.saveBody(pid, st);
     this.rate.delete(pid);
+    this.sigRate.delete(pid);
+    this.rlyRate.delete(pid);
     try { ws.serializeAttachment({ pid, queued: true, gone: true }); } catch {}
     this.broadcast({ t: 'leave', id: pid });
     this.broadcastCount();
+    recomputeGroups(this, nowMs(), true);
     await this.drainQueue();
   }
 

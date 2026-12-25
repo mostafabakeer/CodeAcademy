@@ -35,6 +35,10 @@ import { Player, Bullet, ParticleSystem, FloatingTexts, levelFromXp, xpForLevel 
 import { Input } from './input.js';
 import { UI } from './ui.js';
 import { clamp, angleLerp, rand, pick, now as realNow } from './utils.js';
+import { WebRTCConnectionManager } from '../net/connectionManager.js';
+import { InterpolationBuffer } from '../net/sync.js';
+import { EV, ANIM, MOVE_STATE } from '../net/protocol.js';
+import { formatNetLabel, mountNetDiagnostics, netStatusDetails } from '../net/diagnostics.js';
 
 const REWARD_TABLE = {
   easy: { lp: 10, kp: 10, coins: 4, xp: 12 },
@@ -43,13 +47,24 @@ const REWARD_TABLE = {
 };
 
 export class Game {
-  constructor({ canvas, profile, audio, onLeave, onProfile }) {
+  constructor({ canvas, profile, audio, onLeave, onProfile, net = null }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.audio = audio;
     this.onLeave = onLeave;
     this.onProfile = onProfile;
     this.profile = profile;
+    // إعدادات الوضع أونلاين (null = لعب فردي محلي)
+    this.netCfg = net;
+    this.net = null;
+    this.netStatus = null;
+    /** @type {Map<string, Player>} لاعبون بعيدون (P2P) */
+    this.remotePlayers = new Map();
+    this.remoteBuffers = new Map();
+    this.remoteAnim = new Map();
+    this._netDisp = null;
+    // مرجع تشخيصي للاختبار/الكونسول (window.__game.remotePlayers ...)
+    if (typeof window !== 'undefined') window.__game = this;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.vw = 1280;
     this.vh = 720;
@@ -208,6 +223,7 @@ export class Game {
     this.lastFrame = performance.now();
     this.ui.show();
     this.ui.toast(`أهلًا ${this.player.name} — ابدأ بفتح صناديق الأسئلة`, 'info', 3600);
+    this.initNet();
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     this.loop = (t) => {
@@ -227,10 +243,251 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.input.dispose();
     window.removeEventListener('resize', this._resize);
+    if (this.net) {
+      try { this.net.stop(); } catch { /* ignore */ }
+      this.net = null;
+    }
+    if (typeof this._netDisp === 'function') {
+      try { this._netDisp(); } catch { /* ignore */ }
+      this._netDisp = null;
+    }
+    if (typeof window !== 'undefined' && window.__net) window.__net = null;
+    if (typeof window !== 'undefined' && window.__game === this) window.__game = null;
+    this.remotePlayers.clear();
+    this.remoteBuffers.clear();
+    this.remoteAnim.clear();
     this.ui.hide();
     this.ui.hideQuiz();
     this.ui.closePanel();
     this.ui.hideDeath();
+  }
+
+  // ------------------------------------------------------------
+  // شبكة P2P (اختيارية): اللاعبون القريبون يتصلون مباشرة والحركة تمشي بينهم.
+  // ------------------------------------------------------------
+  initNet() {
+    const cfg = this.netCfg;
+    if (!cfg || !cfg.token || this.net || typeof RTCPeerConnection === 'undefined') return;
+    this.net = new WebRTCConnectionManager({
+      room: cfg.room || 'main',
+      token: cfg.token,
+      iceServers: cfg.iceServers || [],
+      localProfile: {
+        name: this.player.name,
+        avatar: this.player.avatar,
+        level: this.player.level,
+        weapon: this.player.weapon,
+        kit: this.player.kit,
+      },
+      onRemoteMove: (peerId, sample) => this.applyRemoteSample(peerId, sample),
+      onRemoteEvent: (peerId, msg) => this.onRemoteEvent(peerId, msg),
+      onRemoteGone: (peerId) => this.removeRemotePlayer(peerId),
+      onStatus: (s) => {
+        this.netStatus = s;
+      },
+    });
+    this.net.start();
+    if (typeof window !== 'undefined') {
+      window.__net = this.net;
+      this._netDisp = mountNetDiagnostics(this.net);
+    }
+  }
+
+  syncNetProfile() {
+    if (!this.net) return;
+    const p = this.player;
+    this.net.setLocalProfile({
+      name: p.name,
+      avatar: p.avatar,
+      level: p.level,
+      weapon: p.weapon,
+      kit: p.kit,
+    });
+  }
+
+  ensureRemotePlayer(peerId, profile = {}) {
+    let p = this.remotePlayers.get(peerId);
+    if (!p) {
+      p = new Player({
+        id: peerId,
+        name: profile.name || 'لاعب',
+        avatar: profile.avatar || {},
+        level: profile.level || 1,
+        weapon: profile.weapon || 0,
+        x: this.player.x,
+        y: this.player.y,
+      });
+      p.remote = true;
+      p.respawnAt = 0;
+      p.protectionUntil = 0;
+      p.immunityUntil = 0;
+      p.trailColor = (TRAILS[p.avatar.trail] || TRAILS[0]).color;
+      this.remotePlayers.set(peerId, p);
+      this.remoteBuffers.set(peerId, new InterpolationBuffer({ delayMs: 100 }));
+      this.remoteAnim.set(peerId, { anim: 0, move: 0 });
+      this.players.push(p);
+    } else {
+      if (profile.name) p.name = String(profile.name).slice(0, 24);
+      if (profile.avatar) p.avatar = { ...p.avatar, ...profile.avatar };
+      if (profile.level) p.level = profile.level | 0;
+      if (profile.weapon != null) p.weapon = profile.weapon | 0;
+      if (profile.kit) p.kit = profile.kit;
+      p.trailColor = (TRAILS[p.avatar.trail] || TRAILS[0]).color;
+    }
+    return p;
+  }
+
+  removeRemotePlayer(peerId) {
+    const p = this.remotePlayers.get(peerId);
+    if (!p) return;
+    this.remotePlayers.delete(peerId);
+    this.remoteBuffers.delete(peerId);
+    this.remoteAnim.delete(peerId);
+    this.players = this.players.filter((o) => o !== p);
+  }
+
+  applyRemoteSample(peerId, sample) {
+    if (!this.remoteBuffers.has(peerId)) this.ensureRemotePlayer(peerId, {});
+    const buf = this.remoteBuffers.get(peerId);
+    if (!buf) return;
+    buf.push(sample);
+    const anim = this.remoteAnim.get(peerId);
+    if (anim) {
+      anim.anim = sample.anim;
+      anim.move = sample.move;
+    }
+  }
+
+  applyRemoteState(p, s) {
+    if (!p || !s) return;
+    const wasAlive = p.alive;
+    const wasHp = p.hp;
+    p.alive = !!s.a;
+    p.hp = Math.max(0, Number(s.h) || 0);
+    p.maxHp = Math.max(1, p.maxHp || 100);
+    if (s.w != null) p.weapon = s.w | 0;
+    if (p.alive && !wasAlive) {
+      // رجع للحياة (أو تعافى من قتل محلي تقديري)
+      p.immunityUntil = this.time + 0.8;
+      p.vx = p.vy = 0;
+      p.trail = [];
+    }
+    if (!p.alive) {
+      p.respawnAt = 0;
+      p.vx = p.vy = 0;
+      if (wasAlive) {
+        this.particles.burst(p.x, p.y, 18, { color: '#ef4444', speed: 190, life: 0.6, size: 4 });
+        this.audio.death();
+      }
+    } else if (wasAlive && p.hp < wasHp - 0.5 && p !== this.player) {
+      p.lastHitAt = this.time;
+    }
+  }
+
+  onRemoteEvent(peerId, msg) {
+    if (!msg) return;
+    if (msg.t === EV.HELLO) {
+      const p = this.ensureRemotePlayer(peerId, msg.p || {});
+      if (msg.s) this.applyRemoteState(p, msg.s);
+      return;
+    }
+    if (msg.t === EV.STATE) {
+      const p = this.remotePlayers.get(peerId);
+      if (p && msg.s) this.applyRemoteState(p, msg.s);
+      return;
+    }
+    if (msg.t === EV.EVENT) {
+      const p = this.remotePlayers.get(peerId);
+      if (!p) return;
+      if (msg.e === 'shoot') {
+        const w = WEAPONS[msg.w] || WEAPONS[p.weapon] || WEAPONS[0];
+        const a = Number.isFinite(msg.a) ? msg.a : p.aimAngle;
+        p.aimAngle = a;
+        this.audio.shoot(w.id);
+        this.particles.burst(p.x + Math.cos(a) * 30, p.y + Math.sin(a) * 30, 3, {
+          color: w.color, speed: 90, life: 0.18, size: 2.5, angle: a,
+        });
+      } else if (msg.e === 'say' && typeof msg.x === 'string') {
+        p.say(msg.x.slice(0, 48), this.time, '#22d3ee');
+      } else if (msg.e === 'dash') {
+        this.particles.burst(p.x, p.y, 10, { color: '#22d3ee', speed: 90, life: 0.3, size: 4 });
+      }
+    }
+  }
+
+  updateRemotePlayers(dt) {
+    if (!this.remotePlayers.size) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const [peerId, p] of this.remotePlayers) {
+      const buf = this.remoteBuffers.get(peerId);
+      const s = buf ? buf.sample(now) : null;
+      if (s) {
+        const dx = s.x - p.x;
+        const dy = s.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (p.alive && dist < 500) {
+          const inst = Math.min(900, dist / Math.max(dt, 0.001));
+          p.vx = p.vx * 0.7 + (dx / Math.max(dist, 0.001)) * inst * 0.3;
+          p.vy = p.vy * 0.7 + (dy / Math.max(dist, 0.001)) * inst * 0.3;
+        } else {
+          p.vx = 0;
+          p.vy = 0;
+        }
+        p.x = s.x;
+        p.y = s.y;
+        p.aimAngle = s.angle;
+      }
+      const spd = Math.hypot(p.vx, p.vy);
+      if (p.alive && spd > 25) p.walkPhase += dt * 8;
+      if (p.alive && spd > 30) {
+        p.trail.push({ x: p.x, y: p.y, t: this.time });
+        if (p.trail.length > 18) p.trail.shift();
+      }
+      if (p.trail.length) {
+        const cutoff = this.time - 0.55;
+        while (p.trail.length && p.trail[0].t < cutoff) p.trail.shift();
+      }
+      if (p.chatUntil < this.time) p.chatText = '';
+      const anim = this.remoteAnim.get(peerId);
+      if (anim) {
+        if (anim.anim === ANIM.DASH) p.dashUntil = this.time + 0.2;
+        if (anim.anim === ANIM.HURT && p.lastHitAt < this.time - 0.05) p.lastHitAt = this.time;
+      }
+    }
+  }
+
+  updateNet(dt) {
+    if (!this.net) return;
+    const p = this.player;
+    const spd = Math.hypot(p.vx, p.vy);
+    const sprinting = !!(this.input && this.input.sprint);
+    let anim = ANIM.IDLE;
+    let move = MOVE_STATE.IDLE;
+    if (!p.alive) {
+      anim = ANIM.DEAD;
+    } else if (p.dashUntil > this.time) {
+      anim = ANIM.DASH;
+      move = MOVE_STATE.DASH;
+    } else if (p.lastAttackAt && this.time - p.lastAttackAt < 0.25) {
+      anim = ANIM.ATTACK;
+      move = spd > 25 ? MOVE_STATE.WALK : MOVE_STATE.IDLE;
+    } else if (this.time - (p.lastHitAt || -999) < 0.22) {
+      anim = ANIM.HURT;
+      move = spd > 25 ? MOVE_STATE.WALK : MOVE_STATE.IDLE;
+    } else if (spd > 25) {
+      anim = sprinting ? ANIM.RUN : ANIM.WALK;
+      move = sprinting ? MOVE_STATE.SPRINT : MOVE_STATE.WALK;
+    }
+    this.net.setLocalState({
+      x: p.x, y: p.y, angle: p.aimAngle, move, anim,
+      alive: p.alive, hp: p.hp, maxHp: p.maxHp, weapon: p.weapon,
+    });
+    this.updateRemotePlayers(dt);
+  }
+
+  netLabel() {
+    if (!this.net) return 'نسخة محلية — لعب فردي للطلاب (بدون بوتات)';
+    return formatNetLabel(this.netStatus || this.net.status());
   }
 
   get paused() {
@@ -259,6 +516,7 @@ export class Game {
     this.updateArena(dt);
     this.updateDeath(dt);
     this.recomputeInteract();
+    this.updateNet(dt);
 
     // كاميرا
     const look = 58;
@@ -351,6 +609,7 @@ export class Game {
     p.angle = p.aimAngle;
     this.audio.dash ? this.audio.dash() : this.audio.ui();
     this.camera.addShake(0.12);
+    if (this.net) this.net.sendEvent('event', { e: 'dash' });
   }
 
   useAbility() {
@@ -446,7 +705,11 @@ export class Game {
     const weapon = WEAPONS[owner.weapon] || WEAPONS[0];
     owner.cooldownAt = this.time + weapon.cooldown;
     owner.lastPvpAt = this.time;
+    owner.lastAttackAt = this.time;
     this.audio.shoot(weapon.id);
+    if (this.net && owner === this.player) {
+      this.net.sendEvent('event', { e: 'shoot', a: Math.round(angle * 100) / 100, w: owner.weapon });
+    }
     const overcharge = owner.overchargeUntil > this.time ? ABILITIES.overcharge.damageMul : 1;
     const dmgMul = overcharge * (isBot ? 0.9 : 1);
 
@@ -727,7 +990,8 @@ export class Game {
     victim.hp = 0;
     victim.alive = false;
     victim.deaths++;
-    victim.respawnAt = this.time + (victim.bot ? 4 : BALANCE.respawnSeconds);
+    // اللاعب البعيد (P2P) مش بنعمل له respawn محلي — حالته الحقيقية بتيجي من الطرف الآخر.
+    victim.respawnAt = victim.remote ? 0 : this.time + (victim.bot ? 4 : BALANCE.respawnSeconds);
     victim.vx = victim.vy = 0;
     this.particles.burst(victim.x, victim.y, 26, {
       color: '#ef4444',
@@ -798,6 +1062,7 @@ export class Game {
     this.ui.toast('عدت للحياة — 3 ثواني مناعة', 'ok');
     this.camera.x = p.x;
     this.camera.y = p.y;
+    if (this.net) this.net.forcePos();
   }
 
   updateDeath(dt) {
@@ -973,7 +1238,7 @@ export class Game {
     ev.radius = BALANCE.arenaRadiusMax - (BALANCE.arenaRadiusMax - BALANCE.arenaRadiusMin) * prog;
 
     for (const p of this.players) {
-      if (!p.alive) continue;
+      if (!p.alive || p.remote) continue;
       const z = this.world.zoneAt(p.x, p.y);
       if (z?.id === 'arena') {
         ev.participants.add(p.id);
@@ -995,7 +1260,7 @@ export class Game {
     if (this.time - ev.lastTick > 0.55) ev.lastTick = this.time;
 
     const aliveIn = this.players.filter(
-      (p) => p.alive && this.world.zoneAt(p.x, p.y)?.id === 'arena',
+      (p) => p.alive && !p.remote && this.world.zoneAt(p.x, p.y)?.id === 'arena',
     );
     if (
       ev.remaining <= 0 ||
@@ -1066,6 +1331,7 @@ export class Game {
     this.audio.ui();
     this.ui.updateWeapons();
     this.floating.add(this.player.x, this.player.y - 46, WEAPONS[w].name, WEAPONS[w].color, 13);
+    this.syncNetProfile();
   }
 
   isWeaponUnlocked(i) {
@@ -1114,6 +1380,7 @@ export class Game {
     this.player.avatar.outfit = i;
     this.player.trailColor = (TRAILS[this.player.avatar.trail] || TRAILS[0]).color;
     this.audio.ui();
+    this.syncNetProfile();
     this.saveProfile();
     this.ui.refreshCustomize();
     this.ui.refreshShop();
@@ -1169,6 +1436,7 @@ export class Game {
     }
     this.ui.updateWeapons();
     this.audio.ui();
+    this.syncNetProfile();
     this.saveProfile();
     const abilityName = ABILITIES[kit.ability] ? ABILITIES[kit.ability].name : '';
     const weaponNote = this.isWeaponUnlocked(kit.weapon) ? '' : ' — سلاحها المفضل يُفتح من المتجر';
@@ -1256,6 +1524,7 @@ export class Game {
 
   say(text) {
     this.player.say(text, this.time, '#22d3ee');
+    if (this.net) this.net.sendEvent('event', { e: 'say', x: String(text).slice(0, 48) });
   }
 
   tryBank(fromButton) {
@@ -1419,7 +1688,7 @@ export class Game {
       interact: this.interactTarget
         ? { label: this.interactTarget.label, kind: this.interactTarget.kind }
         : null,
-      netLabel: 'نسخة محلية — لعب فردي للطلاب (بدون بوتات)',
+      netLabel: this.netLabel(),
     });
     this.ui.setLowHp(p.alive && p.hp / p.maxHp < 0.3);
     this.mapAcc += 0.1;

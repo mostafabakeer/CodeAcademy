@@ -364,6 +364,49 @@ button {
   font-size: 12px;
   font-weight: 600;
 }
+.online-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(34, 211, 238, 0.06);
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.2s, background 0.2s;
+}
+.online-toggle:hover {
+  border-color: rgba(34, 211, 238, 0.5);
+  background: rgba(34, 211, 238, 0.1);
+}
+.online-toggle input {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #22d3ee;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.online-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.55;
+}
+.online-toggle b {
+  font-size: 13px;
+  color: var(--txt);
+}
+.online-toggle em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+}
+.primary:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 
 .primary {
   background: linear-gradient(135deg, #e11d31, #a30f20);
