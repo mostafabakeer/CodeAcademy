@@ -78,7 +78,7 @@ async function roomJson(env, room, pathname, opts = {}) {
   }
 }
 
-function safeEqual(a, b) {
+export function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const A = new TextEncoder().encode(a);
   const B = new TextEncoder().encode(b);
@@ -95,26 +95,31 @@ function safeEqual(a, b) {
 const ADMIN_SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 6 أشهر
 const SSO_TEXT = new TextEncoder();
 
-function toB64url(bytes) {
+export function toB64url(bytes) {
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-function fromB64url(str) {
+export function fromB64url(str) {
   const s = String(str).replace(/-/g, '+').replace(/_/g, '/');
   return atob(s + '='.repeat((4 - (s.length % 4)) % 4));
 }
-function textToB64url(text) {
+export function textToB64url(text) {
   return toB64url(SSO_TEXT.encode(String(text)));
 }
-function readB64urlJson(str) {
+export function readB64urlJson(str) {
   try {
-    return JSON.parse(fromB64url(str));
+    // fromB64url يرجع نصًا ثنائيًا (بايت لكل حرف) — لازم نفكّه UTF-8 قبل JSON.parse
+    // وإلا الأسماء العربية في تذاكر جسر المنصة تطلع مشوّشة.
+    const bin = fromB64url(str);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }
 }
-async function hmacSign(secret, data) {
+export async function hmacSign(secret, data) {
   const key = await crypto.subtle.importKey(
     'raw',
     SSO_TEXT.encode(String(secret)),

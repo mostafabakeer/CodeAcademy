@@ -273,6 +273,83 @@ async function gameAdminLink(request, env) {
   });
 }
 
+// ===========================================================================
+// جسر اللعب (drcode-game): زر «العب» للطالب المسجّل
+// ---------------------------------------------------------------------------
+// نفس فكرة تذكرة الأدمن لكن للطلاب: الموقع يتحقق من جلسة الطالب ثم يوقّع
+// تذكرة قصيرة العمر (90 ثانية) بـ BRIDGE_TOKEN، واللعبة تستبدلها بجلسة لعب
+// عبر `POST /api/auth/platform` (بدون PIN). لو BRIDGE_TOKEN غير مضبوط هنا،
+// نرجع لمسار احتياطي تتحقق فيه اللعبة من كوكي الموقع عند MAIN_ORIGIN الثابت.
+// ===========================================================================
+async function gamePlayLink(request, env) {
+  const origin = String(env.GAME_ORIGIN || '').replace(/\/+$/, '');
+  if (!origin) {
+    return jsonResponse({ ok: false, error: 'game_not_configured' }, 503);
+  }
+
+  const sendTicket = async (ticket) =>
+    jsonResponse({
+      ok: true,
+      url: `${origin}/?pt=${encodeURIComponent(ticket)}`,
+      expiresIn: Math.round(GAME_TICKET_TTL_MS / 1000),
+    });
+
+  // المسار الأساسي: الموقع يوقّع التذكرة محليًا بـ BRIDGE_TOKEN.
+  if (env.BRIDGE_TOKEN) {
+    const meRes = await fetch(SUPABASE_FN_BASE + '/auth/me', {
+      method: 'GET',
+      headers: {
+        cookie: request.headers.get('cookie') || '',
+        authorization: request.headers.get('authorization') || '',
+        'user-agent': request.headers.get('user-agent') || 'dr-code-worker',
+      },
+    });
+    if (!meRes.ok) return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+
+    const me = await meRes.json().catch(() => null);
+    const user = me && me.user;
+    if (!user || user.id == null) return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+    if (user.blocked) return jsonResponse({ ok: false, error: 'blocked' }, 403);
+
+    const exp = Date.now() + GAME_TICKET_TTL_MS;
+    const payload = textToB64url(
+      JSON.stringify({
+        typ: 'play',
+        uid: String(user.id),
+        name: String(user.fullName || ''),
+        grade: Number(user.grade) || 11,
+        exp,
+      }),
+    );
+    const sig = await hmacSign(env.BRIDGE_TOKEN, payload);
+    return sendTicket(`${payload}.${sig}`);
+  }
+
+  // احتياطي: نطلب من Worker اللعبة التحقق من الكوكي بنفسه عبر /api/auth/platform/bridge.
+  const cookie = request.headers.get('cookie') || '';
+  if (!cookie) return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+
+  let bridgeRes;
+  try {
+    bridgeRes = await fetch(origin + '/api/auth/platform/bridge', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cookie }),
+    });
+  } catch {
+    return jsonResponse({ ok: false, error: 'game_unreachable' }, 502);
+  }
+
+  const data = await bridgeRes.json().catch(() => null);
+  if (!bridgeRes.ok || !data || !data.ok || !data.ticket) {
+    const status = bridgeRes.status >= 400 ? bridgeRes.status : 502;
+    return jsonResponse({ ok: false, error: (data && data.error) || 'unauthorized' }, status);
+  }
+  return sendTicket(String(data.ticket));
+}
+
+export { gamePlayLink };
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -284,6 +361,13 @@ export default {
         return new Response('method not allowed', { status: 405 });
       }
       return gameAdminLink(request, env);
+    }
+
+    if (pathname === '/api/game/play-ticket') {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return new Response('method not allowed', { status: 405 });
+      }
+      return gamePlayLink(request, env);
     }
 
     if (pathname === '/api' || pathname.startsWith('/api/')) {

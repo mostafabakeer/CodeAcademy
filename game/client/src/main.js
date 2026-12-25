@@ -105,6 +105,69 @@ async function onlineRegister(username, pin, grade) {
   return data;
 }
 
+/* ============ دخول تلقائي من المنصة (تذكرة ?pt=) ============ */
+/** يقرأ تذكرة اللعب من الرابط ثم يمسحها من شريط العنوان (عشان ما تفضلش في التاريخ). */
+function takePlatformTicket() {
+  try {
+    const url = new URL(location.href);
+    const ticket = url.searchParams.get('pt');
+    if (!ticket) return '';
+    url.searchParams.delete('pt');
+    const search = url.searchParams.toString();
+    history.replaceState(history.state || null, '', url.pathname + (search ? '?' + search : '') + url.hash);
+    return ticket;
+  } catch {
+    return '';
+  }
+}
+
+async function platformLogin(ticket) {
+  let res;
+  try {
+    res = await fetch('/api/auth/platform', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket }),
+    });
+  } catch {
+    return { ok: false, error: 'network' };
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) return { ok: false, error: data.error || 'server' };
+  return data;
+}
+
+/** الاسم المعروض في اللعبة: من المنصة إن كان صالحًا (عربي/إنجليزي 2–16)، وإلا اسم افتراضي. */
+function platformDisplayName(raw) {
+  const s = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 16);
+  if (s.length >= 2 && /^[A-Za-z0-9_\u0600-\u06FF ]{2,16}$/.test(s)) return s;
+  return 'طالب_كود';
+}
+
+/** دخول مباشر بتذكرة المنصة — يرجع true لو بدأت اللعبة أونلاين. */
+async function enterWithPlatformTicket(ticket) {
+  const res = await platformLogin(ticket);
+  if (!res.ok) {
+    const err = $('menu-error');
+    if (err) {
+      err.textContent =
+        res.error === 'ticket_invalid'
+          ? 'انتهت صلاحية الدخول من المنصة — ارجع للموقع واضغط «العب» تاني، أو سجّل الدخول هنا بالاسم والـ PIN.'
+          : res.error === 'network'
+            ? 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.'
+            : 'تعذّر الدخول من حساب المنصة — جرّب تاني أو سجّل بالاسم والـ PIN.';
+    }
+    return false;
+  }
+  const displayName = platformDisplayName(res.displayName);
+  profile.name = displayName;
+  if ([10, 11, 12].includes(Number(res.grade))) profile.grade = Number(res.grade);
+  persistLocal();
+  audio.ui();
+  startGame({ token: res.token, room: 'main', username: displayName, platform: true });
+  return true;
+}
+
 function setEnterBusy(busy) {
   onlineBusy = busy;
   const btn = $('menu-enter');
@@ -509,6 +572,7 @@ function startGame(netCfg = null) {
 
 /* ============ التهيئة ============ */
 function init() {
+  const platformTicket = takePlatformTicket();
   $('menu-version').textContent = 'v' + GAME_VERSION.split('-')[0];
   $('menu-name').value = profile.name || '';
   $('menu-grade').value = String(profile.grade || 11);
@@ -569,8 +633,10 @@ function init() {
     if (progress >= 100) {
       clearInterval(timer);
       if (bootText) bootText.textContent = 'جاهز!';
-      setTimeout(() => {
+      setTimeout(async () => {
         $('boot')?.classList.add('out');
+        // دخول من المنصة (زر «العب»): نجرب التذكرة الأول؛ لو فشلت نعرض القائمة العادية بالرسالة.
+        if (platformTicket && (await enterWithPlatformTicket(platformTicket))) return;
         showMenu();
       }, 280);
     }

@@ -137,7 +137,7 @@ D:\CodeAcademy\
   `MAIN_ORIGIN` (للتحقق من جلسة الأدمن في مسار SSO).
 - **السعة:** `MAX_PLAYERS = 50` في `room.js` (وليس 25 كما في التوثيق القديم).
 - **الأسرار (Secrets):** `SUPABASE_SERVICE_KEY`، `GAME_JWT_SECRET`، `PIN_PEPPER`، `ADMIN_TOKEN`،
-  `BRIDGE_TOKEN` (اختياري).
+  `BRIDGE_TOKEN` (جسر المنصة: تذاكر أدمن اللعبة + تذاكر اللعب — اختياري؛ بدونه مسار احتياطي يتحقق من كوكي المنصة عند `MAIN_ORIGIN`).
 
 ### 3.3 الـAPI (اللاعب)
 
@@ -145,6 +145,8 @@ D:\CodeAcademy\
 | --- | --- |
 | `GET /api/health` | فحص الصحة والإصدار |
 | `POST /api/register` | تسجيل/دخول بالاسم + PIN + الصف |
+| `POST /api/auth/platform` | استبدال تذكرة المنصة الموقّعة (`BRIDGE_TOKEN`) بجلسة لعبة لحساب مربوط بالطالب (بدون PIN) |
+| `POST /api/auth/platform/bridge` | مسار احتياطي: اللعبة تتحقق من كوكي المنصة عند `MAIN_ORIGIN` وتصدر تذكرة لعب |
 | `GET /api/me` | الملف الشخصي الكامل |
 | `GET /api/chest` | صندوق سؤال قريب |
 | `POST /api/answer` | تسجيل إجابة (RPC ذرّية) |
@@ -332,6 +334,19 @@ D:\CodeAcademy\
 - [ ] **WebRTC المباشر (بدون relay):** لم يتحقق في المتصفح المدمج (0 ICE candidates، `c=IN IP4 0.0.0.0`) — يحتاج Chrome/Edge/Firefox حقيقي حسب خطوات §10 في `docs/P2P-NETWORKING.md`.
 - [ ] **اللعب الجماعي الفعلي:** اللاعبون البعيدون طبقة عرض فقط (حركة/اسم/شكل)؛ الأسئلة والصناديق والمكافآت والقتال بين اللاعبين لسه محلية. بروتوكول اللعب القديم في الـ DO (`mv/interact/answer/atk/bank`) موجود لكن العميل لا يستخدمه بعد (المرحلة 4ب).
 - [ ] **النشر:** مؤجَّل؛ كل شيء على الفرع `p2p/webrtc` محليًا والمنشور ما زال `0.6.0`.
+
+### 4.12 جسر المنصة ← اللعبة — دخول تلقائي بزر «العب» (Phase 4أ، فرع `p2p/webrtc` — محلية غير منشورة)
+
+> الجانب الخاص بالشبكة والبروتوكول موثّق في [`docs/P2P-NETWORKING.md`](docs/P2P-NETWORKING.md) (§9.4 و§12).
+
+- [x] **الموقع (`src/worker.js`):** مسار `GET/POST /api/game/play-ticket` — يتحقق من جلسة الطالب (`/auth/me`)، يرفض الموقوف (403) وغير المسجّل (401)، ويوقّع تذكرة `{ typ:'play', uid, name, grade, exp }` صالحة 90 ثانية بـ `BRIDGE_TOKEN` ويعيد `url: <GAME_ORIGIN>/?pt=<ticket>`. لو `BRIDGE_TOKEN` غير مضبوط: مسار احتياطي يستدعي `POST <GAME>/api/auth/platform/bridge` بكوكي المنصة. بدون `GAME_ORIGIN` → 503 `game_not_configured`.
+- [x] **اللعبة (`game/worker/src/api.js` + `admin.js`):** `POST /api/auth/platform` يتحقق من التذكرة (توقيع HMAC ثابت الزمن + صلاحية ≤ 10 دقائق + `typ === 'play'`)، يشتق اسم مستخدم ثابت من `uid` (`p` + 12 hex من HMAC-SHA256 — غير قابل للتخمين/الحجز المسبق)، ينشئ بروفايل لعبة عند أول دخول بـ `pin_hash` عشوائي 32 بايت (غير قابل لادعاء الحساب عبر `/api/register`) ويسجّل `audit.register{platform:true}`، ويعيد نفس البروفايل عند الدخول التاني، ثم يصدر game JWT (`auth:'platform'`). `POST /api/auth/platform/bridge` احتياطي يتحقق من كوكي المنصة عند `MAIN_ORIGIN` الثابت. حساب موقوف → 403 `banned`. مسار الاسم+PIN القديم باقٍ كما هو.
+- [x] **عميل اللعبة (`game/client/src/main.js`):** يقرأ `?pt=` من الرابط ويمسحه من التاريخ فورًا، يستبدله بجلسة عبر `/api/auth/platform`، يستخدم الاسم المعروض من المنصة (مع fallback عربي) والصف، ويدخل اللعبة أونلاين تلقائيًا؛ عند فشل التذكرة يعرض رسالة عربية واضحة ويعود للمنيو العادي.
+- [x] **واجهة المنصة (`client/src/lib/gameAdmin.ts` + `Navbar.tsx` + `i18n`):** زر «🎮 العب» للمستخدم المسجّل (سطح المكتب + قائمة الموبايل) يفتح اللعبة مباشرة بتذكرة عبر `openGamePlay()` مع نافذة تُفتح متزامنًا ورسائل أخطاء عربية (بدون PIN)؛ و`openGameAdmin()` المشترك كما هو مع مسار الأدمن.
+- [x] **الاختبارات:** `game/tests/platform-ticket.test.mjs` **8/8** + `net.test.mjs` **18/18** (المجموع 26/26)؛ اختبار حي محلي ضد `wrangler dev` 8787 + `mock-supabase` 54399: تذكرة موقّعة → أول دخول `created:true` ثم `false` بنفس البروفايل، توكن اللعبة يعمل على `/api/me`، تذاكر تالفة/منتهية/أدمن → 401، البروفايل في DB بـ `pin_hash: hmac$…` و`/api/register` بالـ PIN يرفض ادعاءه (401)، والـ bundle المخدوم يحتوي معالجة `/api/auth/platform` و`?pt=`.
+- [x] **البناء:** `npm run build` في `client/` نجح (prerender تخطّى لعدم توفر Chromium)؛ `game/client` → `index-CryR-z3g.js` (174.10KB، gzip 55.08KB) + `index-WwhQ2Saf.css` (34.75KB)؛ فحص صياغة `src/worker.js` وملفات Worker اللعبة نجح.
+- [ ] **اختبار متصفح حقيقي من زر «العب» في الموقع** (يتطلب تشغيل Worker الموقع محليًا/نشرًا مع `BRIDGE_TOKEN` و`GAME_ORIGIN`).
+- [ ] **النشر:** مؤجَّل — يتطلب ضبط `BRIDGE_TOKEN` المتطابق على Worker الموقع وWorker اللعبة (سر) و`GAME_ORIGIN` (متغيّر موجود بالفعل في `wrangler.toml`).
 
 ---
 

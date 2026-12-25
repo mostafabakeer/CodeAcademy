@@ -1,6 +1,6 @@
 import { restJson, rpc } from './db.js';
 import { signToken, verifyToken, bearer, hashPin, verifyPin } from './auth.js';
-import { adminFetch } from './admin.js';
+import { adminFetch, hmacSign, safeEqual, readB64urlJson, textToB64url } from './admin.js';
 
 const COIN_BY_DIFFICULTY = { easy: 10, medium: 15, hard: 25 };
 const COOLDOWN_HOURS = 12;
@@ -33,6 +33,94 @@ async function getProfile(env, id) {
   return rows && rows[0] ? rows[0] : null;
 }
 
+// ---------------------------------------------------------------------------
+// جسر المنصة ← اللعبة (تذكرة لعب موقّعة بـ BRIDGE_TOKEN).
+// ---------------------------------------------------------------------------
+// الموقع يوقّع تذكرة قصيرة العمر: `<base64url(payload)>.<hmac BRIDGE_TOKEN>`.
+// حمولتها: { typ: 'play', uid: <معرّف الطالب في المنصة>, name, grade, exp }.
+// اللعبة تستبدلها بجلسة لعبة (GAME_JWT_SECRET) لحساب لعبة مربوط بالمنصة.
+// حساب اللعبة يُنشأ بـ PIN عشوائي غير قابل للتخمين (64 حرف hex) فلا يمكن
+// ادعاؤه عبر /api/register (الذي يقبل PIN من 4–6 أرقام فقط)، ويبقى مسار
+// الاسم + PIN يعمل كما هو للحسابات القديمة/المستقلة.
+// ---------------------------------------------------------------------------
+const PLAY_TICKET_TTL_MS = 90_000;
+const PLAY_TICKET_MAX_FUTURE_MS = 10 * 60 * 1000;
+
+function randomHex(bytes = 32) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * اسم مستخدم لعبة ثابت ومشتق من معرّف حساب المنصة:
+ * `p` + أول 12 حرفًا من HMAC-SHA256(سر اللعبة, "platform:<uid>") بنظام hex.
+ * النتيجة 13 حرفًا من [a-f0-9p] (تحقق شرط username_format) وغير قابلة للتخمين
+ * بدون السر، فلا يستطيع أحد حجز اسم حساب طالب قبل أول دخول له.
+ */
+export async function platformUsername(env, uid) {
+  const secret = String(env.GAME_JWT_SECRET || env.BRIDGE_TOKEN || '');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const digest = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`platform:${uid}`));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `p${hex.slice(0, 12)}`;
+}
+
+/** يتحقق من تذكرة اللعب (توقيع + صلاحية + نوع) ويرجع حمولتها النظيفة أو null. */
+export async function playTicketData(env, ticket) {
+  if (!env.BRIDGE_TOKEN || typeof ticket !== 'string' || !ticket) return null;
+  const parts = ticket.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expected = await hmacSign(env.BRIDGE_TOKEN, payload);
+  if (!safeEqual(sig, expected)) return null;
+  const data = readB64urlJson(payload);
+  if (!data || data.typ !== 'play') return null;
+  const now = Date.now();
+  const exp = Number(data.exp);
+  if (!(exp > now) || exp > now + PLAY_TICKET_MAX_FUTURE_MS) return null;
+  const uid = String(data.uid == null ? '' : data.uid).trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(uid)) return null;
+  const gradeNum = Number(data.grade);
+  return {
+    uid,
+    name: String(data.name || '').slice(0, 80),
+    grade: [10, 11, 12].includes(gradeNum) ? gradeNum : 11,
+  };
+}
+
+/** يجيب حساب اللعبة المرتبط بالمنصة أو ينشئه (مع تسوية سباق الإنشاء المزدوج). */
+async function platformProfile(env, username, grade) {
+  const lower = username.toLowerCase();
+  const find = async () => {
+    const rows = await restJson(env, `profiles?username_lower=eq.${q(lower)}&select=*`);
+    return rows && rows[0] ? rows[0] : null;
+  };
+  let profile = await find();
+  let created = false;
+  if (!profile) {
+    const pepper = env.PIN_PEPPER || env.GAME_JWT_SECRET;
+    try {
+      const rows = await restJson(env, 'profiles', {
+        method: 'POST',
+        body: JSON.stringify({ username, grade, pin_hash: await hashPin(randomHex(32), pepper) }),
+      });
+      profile = rows && rows[0];
+      created = true;
+    } catch (err) {
+      profile = await find();
+      if (!profile) throw err;
+    }
+  }
+  return { profile, created };
+}
+
 export async function apiFetch(request, env, url) {
   const path = url.pathname.replace(/^\/api/, '') || '/';
 
@@ -47,6 +135,77 @@ export async function apiFetch(request, env, url) {
     // ---------- public ----------
     if (path === '/health') {
       return json({ ok: true, version: env.GAME_VERSION, schema: 'game' });
+    }
+
+    // جسر المنصة: استبدال تذكرة اللعب الموقّعة بجلسة لعبة (بدون PIN).
+    if (path === '/auth/platform' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const ticket = await playTicketData(env, String(body.ticket || ''));
+      if (!ticket) return json({ ok: false, error: 'ticket_invalid' }, 401);
+
+      const username = await platformUsername(env, ticket.uid);
+      const { profile, created } = await platformProfile(env, username, ticket.grade);
+      if (!profile) return json({ ok: false, error: 'server' }, 500);
+      if (profile.banned) return json({ ok: false, error: 'banned' }, 403);
+
+      if (created) {
+        await restJson(env, 'audit', {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'register',
+            actor: profile.id,
+            payload: { username, grade: ticket.grade, platform: true },
+          }),
+        }).catch(() => {});
+      }
+
+      const token = await signToken(
+        { pid: profile.id, name: profile.username, auth: 'platform' },
+        env.GAME_JWT_SECRET,
+      );
+      return json({
+        ok: true,
+        token,
+        created,
+        profile: publicProfile(profile),
+        displayName: ticket.name,
+        grade: ticket.grade,
+        platform: true,
+      });
+    }
+
+    // احتياطي جسر المنصة (لو BRIDGE_TOKEN غير مضبوط على Worker الموقع):
+    // الـ Worker يتحقق من كوكي جلسة المنصة عند MAIN_ORIGIN الثابت ثم يوقّع تذكرة.
+    if (path === '/auth/platform/bridge' && request.method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const cookie = String(body.cookie || '');
+      if (!cookie) return json({ ok: false, error: 'unauthorized' }, 401);
+      if (!env.BRIDGE_TOKEN) return json({ ok: false, error: 'bridge_not_configured' }, 503);
+      const mainOrigin = String(env.MAIN_ORIGIN || 'https://codeacademy2.drcode.workers.dev').replace(/\/+$/, '');
+      let meRes;
+      try {
+        meRes = await fetch(mainOrigin + '/api/auth/me', {
+          method: 'GET',
+          headers: { cookie, accept: 'application/json' },
+        });
+      } catch {
+        return json({ ok: false, error: 'main_unreachable' }, 502);
+      }
+      if (!meRes.ok) return json({ ok: false, error: 'unauthorized' }, 401);
+      const me = await meRes.json().catch(() => null);
+      const user = me && me.user;
+      if (!user || user.id == null) return json({ ok: false, error: 'unauthorized' }, 401);
+      if (user.blocked) return json({ ok: false, error: 'blocked' }, 403);
+      const exp = Date.now() + PLAY_TICKET_TTL_MS;
+      const payload = textToB64url(JSON.stringify({
+        typ: 'play',
+        uid: String(user.id),
+        name: String(user.fullName || ''),
+        grade: Number(user.grade) || 11,
+        exp,
+      }));
+      const sig = await hmacSign(env.BRIDGE_TOKEN, payload);
+      return json({ ok: true, ticket: `${payload}.${sig}`, expiresIn: Math.round(PLAY_TICKET_TTL_MS / 1000) });
     }
 
     if (path === '/register' && request.method === 'POST') {

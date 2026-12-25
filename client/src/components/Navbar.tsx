@@ -7,6 +7,7 @@ import { useSession } from '../store/authStore';
 import { useBootstrapData } from '../lib/useBootstrapData';
 import { getLocal, setLocal } from '../lib/storage';
 import { playNotificationSound } from '../lib/notificationSound';
+import { openGamePlay } from '../lib/gameAdmin';
 
 type ContentNotification = {
   id: string;
@@ -177,6 +178,12 @@ export default function Navbar() {
     }
   };
 
+  // «العب»: يفتح عالم دكتور كود مباشرة بحساب الطالب (تذكرة قصيرة العمر، بدون PIN).
+  const handleGamePlay = () => {
+    setOpen(false);
+    void openGamePlay();
+  };
+
   return (
     <header
       ref={headerRef}
@@ -241,6 +248,14 @@ export default function Navbar() {
           {user ? (
             <div className="hidden items-center gap-2 sm:flex">
               <span className="max-w-[140px] truncate text-sm font-semibold text-gray-300">{user.fullName}</span>
+              <button
+                type="button"
+                onClick={handleGamePlay}
+                className="btn-fire rounded-lg px-3 py-2 text-sm font-bold text-white"
+                title={t('nav.playHint')}
+              >
+                🎮 {t('nav.play')}
+              </button>
               <button
                 onClick={handleLogout}
                 className="btn-ghost-fire rounded-lg px-3 py-2 text-sm font-semibold"
@@ -358,6 +373,15 @@ export default function Navbar() {
                   {l.label}
                 </NavLink>
               ))}
+              {user && (
+                <button
+                  type="button"
+                  onClick={handleGamePlay}
+                  className="btn-fire mt-2 block w-full rounded-lg px-4 py-2.5 text-center text-sm font-bold text-white"
+                >
+                  🎮 {t('nav.play')}
+                </button>
+              )}
               <div className="flex gap-2 pt-2">
                 {user ? (
                   <button onClick={handleLogout} className="btn-ghost-fire flex-1 rounded-lg px-4 py-2 text-sm font-semibold">

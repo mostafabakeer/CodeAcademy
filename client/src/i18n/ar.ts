@@ -12,6 +12,8 @@ export const ar = {
     login: 'تسجيل الدخول',
     register: 'إنشاء حساب',
     logout: 'تسجيل الخروج',
+    play: 'العب',
+    playHint: 'افتح عالم دكتور كود — اللعبة التعليمية — بحسابك مباشرة',
     language: 'اللغة',
     notifications: 'الإشعارات',
     noNotifications: 'لا توجد إضافات جديدة',

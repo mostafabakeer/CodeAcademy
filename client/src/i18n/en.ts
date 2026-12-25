@@ -14,6 +14,8 @@ export const en: TranslationKeys = {
     login: 'Login',
     register: 'Sign up',
     logout: 'Logout',
+    play: 'Play',
+    playHint: 'Open Dr Code World — the educational game — with your account',
     language: 'Language',
     notifications: 'Notifications',
     noNotifications: 'No recent additions',

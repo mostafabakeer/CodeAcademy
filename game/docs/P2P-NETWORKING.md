@@ -73,6 +73,7 @@ TURN اختياري تمامًا عبر `env.ICE_SERVERS` (JSON بشكل `RTCIce
 | `game/client/src/game/game.js` | `initNet` / `updateNet` / `applyRemoteSample` / `ensureRemotePlayer` / `updateRemotePlayers` / `onRemoteEvent` / `netLabel` |
 | `game/client/src/main.js` | «العب أونلاين» عبر `/api/register` بالـ PIN، ثم `startGame(netCfg)` |
 | `game/tests/net.test.mjs` | 18 اختبار وحدة (`node --test`) |
+| `game/tests/platform-ticket.test.mjs` | 8 اختبارات وحدة لجسر المنصة ← اللعبة (Phase 4أ) |
 | `game/tests/live-multi.mjs` | اختبار حي متعدد اللاعبين (WS) ضد `wrangler dev` محلي |
 | `game/tests/mock-supabase.mjs` | Supabase REST وهمي على `54399` للاختبار المحلي |
 
@@ -346,6 +347,32 @@ node game/tests/live-multi.mjs
   المدمج (Electron/Chrome 152) لا يجمع أي ICE candidates (`c=IN IP4 0.0.0.0`، 0 مرشحين).
   يحتاج اختبارًا في Chrome/Edge/Firefox حقيقي (خطوات §10).
 
+### 9.4 اختبارات جسر المنصة ← اللعبة (Phase 4أ)
+
+```powershell
+node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket.test.mjs
+```
+
+**8/8 ناجحة** (مع `net.test.mjs`: 26/26):
+
+- `gamePlayLink` في الموقع: يتحقق من جلسة الطالب عبر `/auth/me` ثم يوقّع تذكرة
+  `{ typ:'play', uid, name, grade, exp }` بـ `BRIDGE_TOKEN` ويعيد `url` على شكل
+  `<GAME_ORIGIN>/?pt=<ticket>`؛ حساب موقوف → 403، جلسة غير صالحة → 401، بدون `GAME_ORIGIN` → 503.
+- المسار الاحتياطي (بدون `BRIDGE_TOKEN` على الموقع): يستدعي `POST <GAME>/api/auth/platform/bridge`
+  بكوكي المنصة، واللعبة تتحقق من `/api/auth/me` عند `MAIN_ORIGIN` الثابت وتصدر التذكرة.
+- `playTicketData`: يرفض المنتهي/المستقبلي جدًا/نوع `admin`/الـ `uid` غير الصالح/التوقيع المغيّر،
+  ويحوّل `grade` غير الصالح إلى 11.
+- `platformUsername`: ثابت لكل طالب، مختلف بين الطلاب، ومشتق من السر (HMAC-SHA256) فلا يمكن تخمينه.
+- `/api/auth/platform`: أول دخول ينشئ بروفايل لعبة بـ `pin_hash` عشوائي (HMAC لـ 32 بايت hex
+  غير قابل للتخمين عبر `/api/register`)، والدخول التاني يعيد نفس البروفايل بدون إنشاء،
+  و`/api/register` بالـ PIN لا يستطيع ادعاء الحساب (401 `bad_pin`)، والحساب الموقوف → 403.
+
+**اختبار حي محلي** (ضد `wrangler dev` 8787 + `mock-supabase` 54399، بعد `npm run build` في
+`game/client`): تذكرة موقّعة بـ `BRIDGE_TOKEN` من `.dev.vars` → `/api/auth/platform` يرجع 200
+`created:true` ثم `created:false` بنفس البروفايل، توكن اللعبة يعمل على `/api/me`، التذاكر
+التالفة/المنتهية/تذكرة الأدمن → 401، والبروفايل في الـ DB بـ `pin_hash` من نوع `hmac$`،
+والـ bundle المخدوم (`index-CryR-z3g.js`) يحتوي معالجة `/api/auth/platform` و`pt`.
+
 ---
 
 ## 10. اختبار WebRTC المباشر في متصفح حقيقي (خطوات)
@@ -378,7 +405,11 @@ node game/tests/live-multi.mjs
 4. **relay مش بديل عن WebRTC:** مصمم للفشل الاستثنائي (معدل منخفض جدًا، 512 بايت، 25/ث).
    لو نسبة كبيرة من اللاعبين فشلوا في الاتصال المباشر (شبكات مؤسسية صارمة)، الحمل على الـ DO
    هيزيد — الحل: TURN اختياري عبر `ICE_SERVERS` (قد يكون مدفوعًا، خارج نطاق التكلفة الصفرية).
-5. **الدخول أونلاين بالـ PIN فقط:** لا يوجد ربط بحساب المنصة بعد (Phase 4).
+5. **الدخول من المنصة (Phase 4أ) منفَّذ على الفرع محليًا:** زر «🎮 العب» للطالب المسجّل يطلب
+   `/api/game/play-ticket` ← تذكرة قصيرة العمر (90 ثانية) ← `<GAME>/?pt=<ticket>` ←
+   `POST /api/auth/platform` ← جلسة لعبة لحساب مربوط بالطالب (بدون PIN). الدخول بالـ PIN
+   (`/api/register`) باقٍ للحسابات المستقلة/القديمة. **غير منشور** (يحتاج `BRIDGE_TOKEN` متطابقًا
+   على الـ Workerين و`GAME_ORIGIN` على الموقع)، ولم يُختبر بعد في متصفح حقيقي من زر الموقع.
 6. **خدمة الـ WS:** لا يوجد حد «اتصال واحد لكل لاعب» في جزء الـ P2P (الـ DO الأصلي بيقفل
    الاتصال القديم لنفس الـ pid عند فتح WS جديد — انظر `room.js`).
 7. **`window.__net` و`window.__game`** مكشوفان للاختبار/التشخيص — مقبول للتطوير، لازم مراجعة
@@ -388,11 +419,13 @@ node game/tests/live-multi.mjs
 
 ## 12. الخطوات التالية (مقترحة)
 
-- **Phase 4 — جسر المنصة ودخول اللاعب:** تذكرة لعب موقّعة بـ `BRIDGE_TOKEN` من الموقع
-  (`/api/game/play-ticket`) → نقطة في Worker اللعبة (`POST /api/auth/platform`) → ربط/إنشاء
-  بروفايل لعبة بدون كسر PIN (لو `pin_hash` فارغ: PIN عشوائي غير قابل للتخمين حتى لا يُدّعى الحساب
-  من `/api/register`) → game JWT؛ + زر «العب» في المنصة.
-  (ملاحظة: `/api/auth/platform` غير منفَّذ بعد — ده المقترح.)
+- **Phase 4أ — جسر المنصة ودخول اللاعب ✅ (منفَّذ محليًا، غير منشور):** تذكرة لعب موقّعة بـ
+  `BRIDGE_TOKEN` من الموقع (`GET /api/game/play-ticket`، مع مسار احتياطي عبر
+  `POST /api/auth/platform/bridge` يتحقق من كوكي المنصة عند `MAIN_ORIGIN`) → `POST /api/auth/platform`
+  في Worker اللعبة → إنشاء/ربط بروفايل لعبة باسم مشتق من `uid` (HMAC) مع `pin_hash` عشوائي غير
+  قابل للتخمين → game JWT؛ والعميل يقرأ `?pt=` ويمسحه من الرابط ويدخل تلقائيًا؛ وزر «🎮 العب»
+  ظاهر في `Navbar` للمستخدم المسجّل. الاختبارات: `platform-ticket.test.mjs` 8/8 + اختبار حي محلي
+  (§9.4). المتبقي: اختبار المتصفح الحقيقي والنشر.
 - **Phase 4ب — توصيل بروتوكول اللعب للـ DO:** أسئلة/إجابات/بنك/قتال server-authoritative مع
   الحفاظ على الحركة على P2P.
 - **Phase 5 — الشخصيات والواجهة ولوحة الأدمن:** عرض إحصاءات `p2p` (موجودة في `/internal/live`)
@@ -407,6 +440,7 @@ node game/tests/live-multi.mjs
 ```powershell
 # اختبارات الوحدة
 node --test --test-timeout=15000 --test-reporter=spec game/tests/net.test.mjs
+node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket.test.mjs
 
 # بناء العميل (بعد أي تعديل في game/client)
 cd D:\CodeAcademy\game\client; npm run build

@@ -88,8 +88,9 @@ npx wrangler dev     # http://localhost:8787
 - **relay احتياطي محدود:** بعد 8 ثوانٍ بدون اتصال مباشر (watchdog) تتحول الحركة لـ relay عبر WS: ≤ 25 رسالة/ث و512 بايت لكل رسالة، حد نطاق 1800 وحدة، وحركة ≤ 4 هرتز أثناء الحركة أو نبضة كل 1.5ث واقفًا، وأحداث ≤ 380 حرف.
 - **التكلفة:** STUN مجاني فقط (Cloudflare + Google)، بدون Durable Object جديد، وبدون أي حركة لاعبة في PostgreSQL/Supabase. TURN اختياري عبر `ICE_SERVERS` لو لزم لاحقًا.
 - **الحد الحالي:** اللاعبون البعيدون طبقة عرض فقط (حركة + اسم + شكل)؛ الأسئلة والمكافآت والقتال الجماعي لسه محليين، وWebRTC المباشر لم يُختبر بعد في متصفح حقيقي (اتأكد relay فقط في المتصفح المدمج).
+- **الدخول من المنصة (Phase 4أ، محلي غير منشور):** زر «🎮 العب» في موقع المنصة للطالب المسجّل يطلب `GET /api/game/play-ticket` → تذكرة موقّعة قصيرة العمر (90 ثانية) → `<GAME>/?pt=<ticket>` → `POST /api/auth/platform` → جلسة لعبة تلقائية لحساب مربوط بالطالب بدون PIN (والدخول بالـ PIN باقٍ للحسابات المستقلة). يحتاج `BRIDGE_TOKEN` متطابقًا على الـ Workerين (أو المسار الاحتياطي عبر `MAIN_ORIGIN`) و`GAME_ORIGIN` على موقع المنصة.
 - **التوثيق الكامل** (البروتوكول، الثوابت، نتائج الاختبارات، خطوات اختبار WebRTC): [`docs/P2P-NETWORKING.md`](docs/P2P-NETWORKING.md).
-- **الاختبارات:** `game/tests/net.test.mjs` (18 اختبار وحدة) و`game/tests/live-multi.mjs` (8 عملاء WS ضد `wrangler dev` محلي) و`game/tests/mock-supabase.mjs`.
+- **الاختبارات:** `game/tests/net.test.mjs` (18 اختبار وحدة) و`game/tests/platform-ticket.test.mjs` (8 اختبارات لجسر المنصة) و`game/tests/live-multi.mjs` (8 عملاء WS ضد `wrangler dev` محلي) و`game/tests/mock-supabase.mjs`.
 
 ---
 
@@ -114,7 +115,7 @@ npx wrangler deploy
 | `GAME_JWT_SECRET` | توقيع توكن اللاعبين |
 | `PIN_PEPPER` | تدعيم تشفير الـ PIN |
 | `ADMIN_TOKEN` | توكن لوحة الأدمن |
-| `BRIDGE_TOKEN` | جسر الموقع/الأسئلة (إن استُخدم) |
+| `BRIDGE_TOKEN` | جسر المنصة (الموقع ↔ اللعبة): توقيع تذاكر أدمن اللعبة وتذاكر اللعب — سر مشترك على الـ Workerين (اختياري؛ بدونه مسار احتياطي للمنصة عبر `MAIN_ORIGIN`) |
 
 ```bash
 npx wrangler secret put ADMIN_TOKEN
