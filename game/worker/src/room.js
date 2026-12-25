@@ -1,5 +1,6 @@
 import { verifyToken } from './auth.js';
 import { restJson, rpc } from './db.js';
+import { roomSettingsFromRows } from './game-settings.js';
 
 // ============================================================================
 // عالم دكتور كود — غرفة العالم ثنائي الأبعاد (Durable Object)
@@ -261,13 +262,8 @@ export class GameRoom {
     // состояние العالم
     this.arena = { active: false, nextAt: nowMs() + 90_000, remaining: 0, duration: ARENA_DURATION_SEC, radius: ARENA_RADIUS_MAX, participants: new Set(), lastTick: 0, winner: null };
     this.boxes = BOX_TEMPLATES.map((b, i) => ({ id: `box_${i}`, ...b, active: true, respawnAt: 0 }));
-    this.settings = {
-      dailyLpCap: DAILY_LP_CAP_DEFAULT,
-      seasonTargetLp: SEASON_TARGET_LP_DEFAULT,
-      arenaIntervalSec: ARENA_INTERVAL_SEC,
-      arenaDurationSec: ARENA_DURATION_SEC,
-      pvpEnabled: true,
-    };
+    // إعدادات المعلّم (تُحمَّل من game.settings؛ القيم هنا افتراضية).
+    this.settings = roomSettingsFromRows([]);
     this.settingsAt = 0;
 
     this.state.blockConcurrencyWhile(async () => {
@@ -306,7 +302,15 @@ export class GameRoom {
     return out;
   }
   onlineCount() { return this.online().length; }
+  capacity() { return Math.max(1, Math.min(200, Math.round(Number(this.settings.maxPlayers) || MAX_PLAYERS))); }
   byPid(pid) { for (const e of this.online()) if (e.st.pid === pid) return e; return null; }
+  queuedSocket(pid) {
+    for (const ws of this.sockets()) {
+      const m = this.meta(ws);
+      if (m && m.pid === pid && m.queued) return ws;
+    }
+    return null;
+  }
 
   broadcast(message, exceptPid = null) {
     const raw = JSON.stringify(message);
@@ -330,7 +334,7 @@ export class GameRoom {
   }
 
   broadcastCount() {
-    this.broadcast({ t: 'count', count: this.onlineCount(), capacity: MAX_PLAYERS, queued: this.queue.length });
+    this.broadcast({ t: 'count', count: this.onlineCount(), capacity: this.capacity(), queued: this.queue.length });
   }
 
   // ---------------------------------------------------------------- persistence (Supabase B)
@@ -366,24 +370,7 @@ export class GameRoom {
     if (!force && now - this.settingsAt < 60_000) return this.settings;
     try {
       const rows = await restJson(this.env, 'settings?select=key,value');
-      const map = new Map((rows || []).map((r) => [r.key, r.value]));
-      const num = (key, fallback) => {
-        const raw = map.get(key);
-        const n = Number(raw && typeof raw === 'object' ? raw.value : raw);
-        return Number.isFinite(n) ? n : fallback;
-      };
-      const bool = (key, fallback) => {
-        const raw = map.get(key);
-        const v = raw && typeof raw === 'object' ? raw.value : raw;
-        return typeof v === 'boolean' ? v : fallback;
-      };
-      this.settings = {
-        dailyLpCap: clamp(Math.round(num('daily_lp_cap', DAILY_LP_CAP_DEFAULT)), 0, 100_000),
-        seasonTargetLp: clamp(Math.round(num('season_target_lp', SEASON_TARGET_LP_DEFAULT)), 100, 1_000_000),
-        arenaIntervalSec: clamp(Math.round(num('arena_interval_min', ARENA_INTERVAL_SEC / 60)) * 60, 60, 4 * 3600),
-        arenaDurationSec: clamp(Math.round(num('arena_duration_sec', ARENA_DURATION_SEC)), 30, 900),
-        pvpEnabled: bool('pvp_enabled', true),
-      };
+      this.settings = roomSettingsFromRows(rows || []);
       this.settingsAt = now;
     } catch {}
     return this.settings;
@@ -460,23 +447,33 @@ export class GameRoom {
         const st = e.st;
         const z = zoneAt(ZONES, st.x, st.y);
         return {
+          id: st.pid,
           name: st.name,
+          grade: st.grade,
           level: st.level,
           lp: st.lp,
           kp: st.kp,
+          bank: st.bank,
           coins: st.coins,
+          xp: st.xp,
+          kills: st.kills,
+          deaths: st.deaths,
           hp: st.hp,
           maxHp: st.maxHp,
           zone: z ? z.id : null,
           pvp: isPvP(st.x, st.y),
           alive: !!st.alive,
+          joined: st.joined || null,
+          lastMoveAt: st.lastMoveAt || null,
+          sessionEndsAt: st.sessionEndsAt || null,
         };
       });
       return new Response(JSON.stringify({
         ok: true,
         online: players.length,
-        capacity: MAX_PLAYERS,
+        capacity: this.capacity(),
         queued: this.queue.length,
+        queue: this.queue.map((entry, i) => ({ position: i + 1, pid: entry.pid, name: entry.name || '', at: entry.at || null })),
         locked: !!this.locked,
         arena: {
           active: !!this.arena.active,
@@ -484,6 +481,9 @@ export class GameRoom {
           radius: Math.round(this.arena.radius || 0),
           participants: this.arena.participants ? this.arena.participants.size : 0,
           winner: this.arena.winner || null,
+          nextAt: this.arena.nextAt || null,
+          endsAt: this.arena.endsAt || null,
+          duration: this.arena.duration || this.settings.arenaDurationSec,
         },
         settings: this.settings,
         players,
@@ -496,7 +496,48 @@ export class GameRoom {
       if (request.headers.get('x-room-token') !== this.env.GAME_JWT_SECRET) return new Response('forbidden', { status: 403 });
       await this.loadSettings(true).catch(() => {});
       this.broadcast({ t: 'settings', settings: this.settings });
-      return new Response(JSON.stringify({ ok: true, settings: this.settings }), {
+      // لو زادت السعة أو تغيّرت الإعدادات نفكّ طابور الانتظار فورًا.
+      if (this.queue.length) { try { await this.drainQueue(); } catch {} }
+      return new Response(JSON.stringify({ ok: true, settings: this.settings, capacity: this.capacity() }), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    }
+
+    // Internal: إجراء إداري على لاعب متصل (طرد). يُستدعى من لوحة الأدمن فقط.
+    if (url.pathname === '/internal/action' && request.method === 'POST') {
+      if (request.headers.get('x-room-token') !== this.env.GAME_JWT_SECRET) return new Response('forbidden', { status: 403 });
+      const body = await request.json().catch(() => ({}));
+      const action = String(body.action || '');
+      const pid = String(body.pid || '');
+      if (action !== 'kick' || !pid) {
+        return new Response(JSON.stringify({ ok: false, error: 'bad_action' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        });
+      }
+      const reason = String(body.reason || 'kicked').slice(0, 40);
+      const entry = this.byPid(pid);
+      if (entry) {
+        this.send(entry.ws, { t: 'closed', reason });
+        try { entry.ws.close(4004, reason); } catch {}
+        return new Response(JSON.stringify({ ok: true, action, pid, was: 'online' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        });
+      }
+      const qws = this.queuedSocket(pid);
+      if (qws) {
+        this.queue = this.queue.filter((e) => e.pid !== pid);
+        this.send(qws, { t: 'closed', reason });
+        try { qws.close(4004, reason); } catch {}
+        this.broadcastQueue();
+        return new Response(JSON.stringify({ ok: true, action, pid, was: 'queued' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, action, pid, was: 'offline' }), {
         status: 200,
         headers: { 'content-type': 'application/json; charset=utf-8' },
       });
@@ -534,10 +575,11 @@ export class GameRoom {
       }
     }
     this.queue = this.queue.filter((e) => e.pid !== sess.pid);
-    if (this.onlineCount() >= MAX_PLAYERS) {
+    const cap = this.capacity();
+    if (this.onlineCount() >= cap) {
       this.save(server, { pid: sess.pid, queued: true });
-      this.queue.push({ pid: sess.pid, at: nowMs() });
-      server.send(JSON.stringify({ t: 'queue', position: this.queue.length, capacity: MAX_PLAYERS }));
+      this.queue.push({ pid: sess.pid, name: stats.name || '', at: nowMs() });
+      server.send(JSON.stringify({ t: 'queue', position: this.queue.length, capacity: cap }));
       return new Response(null, { status: 101, webSocket: client });
     }
     await this.admit(server, sess.pid, stats, session);
@@ -559,7 +601,7 @@ export class GameRoom {
              lp: st.lp, kp: st.kp, bank: st.bank, coins: st.coins, xp: st.xp,
              weapon: st.weapon, avatar: st.avatar, protectionUntil: st.protectionUntil },
       session: { endsAt: st.sessionEndsAt, resumed: session.resumed },
-      players: this.snapshot(pid), count: this.onlineCount(), capacity: MAX_PLAYERS,
+      players: this.snapshot(pid), count: this.onlineCount(), capacity: this.capacity(),
       boxes: this.boxes.map(b => ({ id: b.id, x: b.x, y: b.y, zone: b.zone, difficulty: b.difficulty, active: b.active })),
       arena: { active: this.arena.active, remaining: Math.max(0, this.arena.remaining), radius: this.arena.radius },
     });
@@ -703,7 +745,8 @@ export class GameRoom {
       const entry = this.byPid(winnerId);
       if (entry) {
         const st = entry.st;
-        st.kp += ARENA_WIN_KP;
+        const winKp = clamp(Math.round(Number(this.settings.arenaWinKp != null ? this.settings.arenaWinKp : ARENA_WIN_KP)), 0, 5000);
+        st.kp += winKp;
         st.coins += ARENA_WIN_COINS;
         st.xp += ARENA_WIN_XP;
         const newLvl = levelFromXp(st.xp);
@@ -711,7 +754,7 @@ export class GameRoom {
         st.kills += 1;
         this.save(entry.ws, { ...this.meta(entry.ws), st });
         this.send(entry.ws, {
-          t: 'arena_win', kp: ARENA_WIN_KP, coins: ARENA_WIN_COINS, xp: ARENA_WIN_XP, level: st.level,
+          t: 'arena_win', kp: winKp, coins: ARENA_WIN_COINS, xp: ARENA_WIN_XP, level: st.level,
         });
         this.saveProfile(st.pid, { kp: st.kp, coins: st.coins, xp: st.xp, level: st.level, kills: st.kills }).catch(() => {});
       }
@@ -956,7 +999,14 @@ export class GameRoom {
           const correct = choice === aq.correct;
 
           if (correct) {
-            const base = REWARD_TABLE[aq.difficulty] || REWARD_TABLE.easy;
+            const baseDefault = REWARD_TABLE[aq.difficulty] || REWARD_TABLE.easy;
+            const reward = (this.settings.rewards && this.settings.rewards[aq.difficulty]) || { lp: baseDefault.lp, kp: baseDefault.kp };
+            const base = {
+              lp: clamp(Math.round(Number(reward.lp) || 0), 0, 1000),
+              kp: clamp(Math.round(Number(reward.kp) || 0), 0, 1000),
+              coins: baseDefault.coins,
+              xp: baseDefault.xp,
+            };
             // سقف LP اليومي (يتصفّر عند منتصف ليل UTC)
             const today = utcDay();
             if (p.lpDay !== today) { p.lpDay = today; p.lpToday = 0; }
@@ -968,7 +1018,8 @@ export class GameRoom {
             p.correct += 1;
             p.streak += 1;
             let bonus = 0;
-            if (p.streak % STREAK_EVERY === 0) { bonus = STREAK_BONUS_KP; p.kp += bonus; }
+            const streakBonus = clamp(Math.round(Number(this.settings.streakBonusKp != null ? this.settings.streakBonusKp : STREAK_BONUS_KP)), 0, 1000);
+            if (p.streak % STREAK_EVERY === 0 && streakBonus > 0) { bonus = streakBonus; p.kp += bonus; }
             const xpGain = base.xp + (aq.difficulty === 'hard' ? 10 : 0);
             p.xp += xpGain;
             const newLvl = levelFromXp(p.xp);
@@ -1079,7 +1130,7 @@ export class GameRoom {
   }
 
   async drainQueue() {
-    while (this.onlineCount() < MAX_PLAYERS && this.queue.length) {
+    while (this.onlineCount() < this.capacity() && this.queue.length) {
       const next = this.queue.shift();
       if (!next) break;
       const wsNext = this.sockets().find(s => { const m = this.meta(s); return m.pid === next.pid && m.queued; });
@@ -1087,14 +1138,15 @@ export class GameRoom {
       const session = await this.openSession(next.pid);
       const stats = await this.loadStats(next.pid);
       if (!stats || stats.banned) { this.send(wsNext, { t: 'closed', reason: stats ? 'banned' : 'profile' }); try { wsNext.close(4003, 'unavailable'); } catch {}; continue; }
-      if (this.onlineCount() >= MAX_PLAYERS) { this.queue.unshift(next); break; }
+      if (this.onlineCount() >= this.capacity()) { this.queue.unshift(next); break; }
       try { await this.admit(wsNext, next.pid, stats, session); } catch { this.queue.unshift(next); break; }
     }
     this.broadcastQueue(); this.broadcastCount();
   }
 
   broadcastQueue() {
-    this.queue.forEach((entry, i) => { const ws = this.sockets().find(s => { const m = this.meta(s); return m.pid === entry.pid && m.queued; }); if (ws) this.send(ws, { t: 'queue', position: i + 1, capacity: MAX_PLAYERS }); });
+    const cap = this.capacity();
+    this.queue.forEach((entry, i) => { const ws = this.sockets().find(s => { const m = this.meta(s); return m.pid === entry.pid && m.queued; }); if (ws) this.send(ws, { t: 'queue', position: i + 1, capacity: cap }); });
   }
 
   async webSocketClose(ws) { await this.dropSocket(ws); }
