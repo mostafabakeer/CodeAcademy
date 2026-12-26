@@ -507,6 +507,15 @@ node --test --test-timeout=15000 --test-reporter=spec game/tests/platform-ticket
 
 ---
 
+## 12.1 Phase 4b — لعب موثّق عبر نفس WS (تنفيذ مبدئي محلي)
+
+- **ما تم (كود + اختبارات وحدة):** `room.js` يعلن `welcome.p2p.auth=true` ويمرّر `mv` كموضع موثّق خشن (حد سرعة sprint/dash + حدود العالم) مع بث `p` بحد أقصى ~1Hz كـ fallback؛ `pos` يبقى لتحديث المجموعات فقط عندما يوجد `mv` حديث (<4s) ولا يلمس `lastMoveAt`. رسائل اللعب الموثّقة على نفس WS: `interact` (بنك/صندوق) → `quiz` بدون `correct` للعميل، `answer` (أو `choice:-1` timeout) → `quiz_result` server-authoritative، `atk` → ضرر/موت server-authoritative، وbank/HP/respawn/arena عبر رسائل السيرفر.
+- **العميل:** `client/src/net/authority.js` يطبق حالة السيرفر ويبعث نوايا فقط؛ `connectionManager` يمرّر رسائل WS إلى `onGameMessage`، يرسل `sendGame()`، ويرسل `mv` موثّق ~4Hz/نبضة 1s وعند dash؛ `game.js` يربط authority، لا يحذف الـ remote عند فقد P2P (فقط عند `leave`)، ويعطّل محاكاة الحلبة المحلية عند authority.
+- **توافق الصناديق:** تم مزامنة `BOX_TEMPLATES` في السيرفر مع صناديق الطرق العشرة في العميل.
+- **تحقق محلي:** `node --check` للملفات المعدلة، `game/tests/net.test.mjs` 18/18 pass، `game/tests/authority.test.mjs` 6/6 pass، `npm run build` في `game/client` نجح.
+- **غير متحقق بعد:** اختبار WS حي Phase 4b كامل ضد wrangler dev (محاولة تشغيل wrangler محليًا فشلت بخطأ بيئة `spawn EFTYPE` من npx cache؛ السكربت الجاهز: `node game/tests/live-authority.mjs`)، اختبار WebRTC حقيقي على متصفحات، وتحقق إنتاجي بعد نشر بإذن.
+
+
 ## 14. مرجع سريع للأوامر
 
 ```powershell

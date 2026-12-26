@@ -64,6 +64,8 @@ export class WebRTCConnectionManager {
    * @param {(peerId:string, sample:object)=>void} [opts.onRemoteMove]
    * @param {(peerId:string, msg:object)=>void} [opts.onRemoteEvent]
    * @param {(peerId:string)=>void} [opts.onRemoteGone]
+   * @param {(msg:object)=>void} [opts.onGameMessage] رسائل اللعب الموثّقة من الـ DO
+   * @param {boolean} [opts.authority] تفعيل إرسال 'mv' للسيرفر (بجانب P2P)
    * @param {NetworkMetrics} [opts.metrics]
    * @param {Function} [opts.createSignaling] حقن للاختبارات
    * @param {Function} [opts.createPeer] حقن للاختبارات
@@ -77,6 +79,8 @@ export class WebRTCConnectionManager {
     this.onRemoteMove = o.onRemoteMove || (() => {});
     this.onRemoteEvent = o.onRemoteEvent || (() => {});
     this.onRemoteGone = o.onRemoteGone || (() => {});
+    this.onGameMessage = o.onGameMessage || (() => {});
+    this.authorityMode = !!o.authority;
     this.metrics = o.metrics || new NetworkMetrics();
     this.createSignaling = o.createSignaling || ((opts) => new SignalingClient(opts));
     this.createPeer = o.createPeer || ((opts) => new PeerConnection(opts));
@@ -130,6 +134,10 @@ export class WebRTCConnectionManager {
     this._lastStateSentAt = -Infinity;
     this._statusTimer = 0;
     this._lastStatusKey = '';
+    this._lastAuthMoveAt = 0;
+    this._lastAuthMoveX = null;
+    this._lastAuthMoveY = null;
+    this._dashPending = 0;
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -210,6 +218,8 @@ export class WebRTCConnectionManager {
 
   _onWsMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
+    // كل رسائل السيرفر (بما فيها welcome) تُمرَّر لطبقة اللعب الموثّقة.
+    this.onGameMessage(msg);
     switch (msg.t) {
       case 'welcome': {
         if (typeof msg.id === 'string' && msg.id) {
@@ -217,6 +227,7 @@ export class WebRTCConnectionManager {
           this.proximity.setSelfId(msg.id);
         }
         const p2p = msg.p2p || {};
+        if (p2p.auth) this.authorityMode = true;
         if (Array.isArray(p2p.ice) && p2p.ice.length) this.iceServers = p2p.ice;
         if (Number.isFinite(p2p.maxPeers) && p2p.maxPeers > 0) {
           this.proximity.maxPeers = Math.min(8, Math.max(1, p2p.maxPeers));
@@ -274,6 +285,17 @@ export class WebRTCConnectionManager {
   _sendSignal(to, kind, d) {
     if (!this.signaling) return false;
     return this.signaling.sendSignal(to, kind, d);
+  }
+
+  /** إرسال رسالة لعب موثّقة (mv/interact/answer/atk) على نفس الـ WS. */
+  sendGame(obj) {
+    if (!obj || typeof obj !== 'object' || this.closed || !this.signaling || !this.wsOpen || !this.selfId) return false;
+    return this.signaling.send(obj) !== false;
+  }
+
+  /** يعلّم الـ 'mv' الجاي إنه حصل اندفاع لحظي (يسمح السيرفر بخطوة أكبر). */
+  noteDash() {
+    this._dashPending = 1;
   }
 
   _onSignal(msg) {
@@ -629,8 +651,9 @@ export class WebRTCConnectionManager {
     if (!this.selfId) return;
     const now = nowMs();
 
-    // 1) الحضور الخشن للـ DO (لتحديث المجموعة القريبة فقط)
+    // 1) الحضور الخشن للـ DO (لتحديث المجموعة القريبة فقط) + موضع موثّق للعب
     this._maybeSendPos(now);
+    this._maybeSendAuthMove(now);
 
     // 2) حالة اللاعب (حي/صحة/سلاح/أنيميشن) — عند التغيير فقط
     const sig = `${l.alive ? 1 : 0}|${Math.round(l.hp)}|${l.weapon | 0}|${l.anim | 0}`;
@@ -690,7 +713,11 @@ export class WebRTCConnectionManager {
     this._lastPosX = null;
     this._lastPosY = null;
     this._lastPosSentAt = -Infinity;
+    this._lastAuthMoveAt = 0;
+    this._lastAuthMoveX = null;
+    this._lastAuthMoveY = null;
     this._maybeSendPos(nowMs());
+    this._maybeSendAuthMove(nowMs());
   }
 
   _maybeSendPos(now) {
@@ -722,6 +749,31 @@ export class WebRTCConnectionManager {
       y: Math.round(l.y * 10) / 10,
       angle: Math.round((l.angle || 0) * 100) / 100,
     });
+  }
+
+  // إحداثيات موثّقة للسيرفر (~4 هرتز + نبضة ثانية) عشان فحص البنك/الصناديق/القتال
+  // يشتغل على موضع حقيقي مش على الحضور الخشن (1 هرتز). الحركة المرسومة تفضل P2P.
+  _maybeSendAuthMove(now) {
+    if (!this.authorityMode || !this.wsOpen || !this.signaling) return;
+    const l = this.local;
+    if (!l.alive) return;
+    const elapsed = now - this._lastAuthMoveAt;
+    const moved = this._lastAuthMoveX == null
+      ? Infinity
+      : Math.hypot(l.x - this._lastAuthMoveX, l.y - this._lastAuthMoveY);
+    if (elapsed < 220) return;
+    if (!this._dashPending && moved < 8 && elapsed < 950) return;
+    this._lastAuthMoveAt = now;
+    this._lastAuthMoveX = l.x;
+    this._lastAuthMoveY = l.y;
+    const msg = {
+      t: 'mv',
+      x: Math.round(l.x * 10) / 10,
+      y: Math.round(l.y * 10) / 10,
+      angle: Math.round((l.angle || 0) * 100) / 100,
+    };
+    if (this._dashPending) { msg.d = 1; this._dashPending = 0; }
+    this.signaling.send(msg);
   }
 
   // ------------------------------------------------------------ status

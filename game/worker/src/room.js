@@ -129,6 +129,17 @@ const BOX_TEMPLATES = [
   { x: 1660, y: 400, zone: 'arena', difficulty: 'hard' },
   { x: 1940, y: 400, zone: 'arena', difficulty: 'hard' },
   { x: 1800, y: 640, zone: 'arena', difficulty: 'medium' },
+  // 10 صناديق الممرات (متطابقة مع BOX_SPAWNS في العميل)
+  { x: 1280, y: 600, zone: 'roads', difficulty: 'easy' },
+  { x: 1370, y: 880, zone: 'roads', difficulty: 'medium' },
+  { x: 1280, y: 1060, zone: 'roads', difficulty: 'hard' },
+  { x: 2310, y: 600, zone: 'roads', difficulty: 'easy' },
+  { x: 2250, y: 880, zone: 'roads', difficulty: 'medium' },
+  { x: 2320, y: 1040, zone: 'roads', difficulty: 'hard' },
+  { x: 1300, y: 1330, zone: 'roads', difficulty: 'easy' },
+  { x: 1390, y: 1480, zone: 'roads', difficulty: 'medium' },
+  { x: 2300, y: 1330, zone: 'roads', difficulty: 'medium' },
+  { x: 2210, y: 1480, zone: 'roads', difficulty: 'hard' },
 ];
 
 // ----------------------------- collision walls (简化) ----------------------
@@ -228,6 +239,8 @@ function newPlayerState(pid, name, stats) {
     immunityUntil: 0,
     lastCombatAt: 0,
     lastMoveAt: now,
+    authAt: 0,           // آخر 'mv' موثّق من عميل وضع الأونلاين
+    lastBroadcastAt: 0,  // تقييد بث 'p' لـ ~1 هرتز كـ fallback خشن
     lastVictims: {},
     recentQuestions: [],
     activeBox: null,
@@ -616,9 +629,11 @@ export class GameRoom {
       players: this.snapshot(pid), count: this.onlineCount(), capacity: this.capacity(),
       boxes: this.boxes.map(b => ({ id: b.id, x: b.x, y: b.y, zone: b.zone, difficulty: b.difficulty, active: b.active })),
       arena: { active: this.arena.active, remaining: Math.max(0, this.arena.remaining), radius: this.arena.radius },
-      // إعدادات P2P: الإشارة والـ ICE فقط — الحركة تمشي peer-to-peer.
+      // إعدادات P2P: الإشارة والـ ICE فقط — الحركة تمشي peer-to-peer؛
+      // auth يعني إن السيرفر موثّق للأسئلة/البنك/القتال على نفس الـ WS.
       p2p: {
         on: true,
+        auth: true,
         proto: P2P.PROTOCOL,
         maxPeers: P2P.MAX_PEERS,
         radius: P2P.RADIUS_IN,
@@ -931,16 +946,23 @@ export class GameRoom {
           if (!Number.isFinite(x) || !Number.isFinite(y)) return;
           if (x < 0 || x > WORLD_W || y < 0 || y > WORLD_H) { this.send(ws, { t: 'snap', x: st.x, y: st.y, reason: 'bounds' }); return; }
           const dt = clamp((now - (st.lastMoveAt || now)) / 1000, 0, 2);
-          const maxStep = SPEED_BASE * dt * 1.2 + 1;
+          // sprint (1.45x) + اندفاع لحظي (250 وحدة) + تأخير الشبكة.
+          const dash = msg.d === 1;
+          const maxStep = SPEED_BASE * (dash ? 2.2 : 1.8) * dt + (dash ? 300 : 40);
           if (Math.hypot(x - st.x, y - st.y) > maxStep) { this.send(ws, { t: 'snap', x: st.x, y: st.y, reason: 'speed' }); return; }
-          const res = moveWithCollision(st.x, st.y, PLAYER_RADIUS, x - st.x, y - st.y);
-          st.x = res.x; st.y = res.y;
+          // العميل يطبّق تصادم الجدران/البوابات محليًا (الخريطة عنده أحدث)؛
+          // السيرفر يتحقق من السرعة وحدود العالم فقط عشان ما يحصلش انحراف بين الموضعين.
+          st.x = x; st.y = y;
           st.angle = Number(msg.angle) || st.angle;
           st.lastMoveAt = now;
+          st.authAt = now;
           st.lastPosAt = now;
           this.save(ws, meta);
-          // مسار قديم (mv): نبثه للتوافق فقط؛ العميل الجديد يستخدم 'pos' الخشن + WebRTC.
-          this.broadcast({ t: 'p', id: st.pid, x: st.x, y: st.y, angle: st.angle }, st.pid);
+          // بث خشن ~1 هرتز كـ fallback للاعبين اللي ما وصلهم P2P؛ الحركة السريعة على DataChannel.
+          if (now - (st.lastBroadcastAt || 0) >= 900) {
+            st.lastBroadcastAt = now;
+            this.broadcast({ t: 'p', id: st.pid, x: st.x, y: st.y, angle: st.angle }, st.pid);
+          }
           recomputeGroups(this, now);
           break;
         }
@@ -1020,6 +1042,17 @@ export class GameRoom {
             return;
           }
 
+          // -1 = انتهى مؤقت العميل: نغلق السؤال على السيرفر كذلك (بدون مكافأة).
+          if (Number(msg.choice) === -1) {
+            st.activeQuestion = null;
+            st.activeBox = null;
+            st.wrong += 1;
+            st.streak = 0;
+            st.boxCooldownUntil = now + WRONG_COOLDOWN_SEC * 1000;
+            this.save(ws, meta);
+            this.send(ws, { t: 'quiz_result', correct: false, error: 'timeout', cooldown: WRONG_COOLDOWN_SEC });
+            return;
+          }
           const choice = Number(msg.choice);
           if (!Number.isInteger(choice) || choice < 0 || choice >= (aq.options ? aq.options.length : 4)) return;
 
@@ -1118,6 +1151,14 @@ export class GameRoom {
           const x = Number(msg.x), y = Number(msg.y);
           if (!Number.isFinite(x) || !Number.isFinite(y)) return;
           if (x < 0 || x > WORLD_W || y < 0 || y > WORLD_H) return;
+          if (now - (st.authAt || 0) < 4000) {
+            // العميل يبعت 'mv' موثّقًا: 'pos' يبقى حضورًا خشنًا للمجموعات فقط
+            // ولا يلمس lastMoveAt (عشان ما يفسدش حساب dt بتاع 'mv').
+            st.lastPosAt = now;
+            this.save(ws, meta);
+            recomputeGroups(this, now);
+            break;
+          }
           // حد أمان فضفاض: يسمح بتأخير الشبكة والتلعثم لكن يرفض القفزات المستحيلة.
           const dt = clamp((now - (st.lastPosAt || now)) / 1000, 0, 5);
           const maxStep = SPEED_BASE * 2.4 * dt + 220;

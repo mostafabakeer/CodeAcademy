@@ -36,6 +36,7 @@ import { Input } from './input.js';
 import { UI } from './ui.js';
 import { clamp, angleLerp, rand, pick, now as realNow } from './utils.js';
 import { WebRTCConnectionManager } from '../net/connectionManager.js';
+import { GameAuthority } from '../net/authority.js';
 import { InterpolationBuffer } from '../net/sync.js';
 import { EV, ANIM, MOVE_STATE } from '../net/protocol.js';
 import { formatNetLabel, mountNetDiagnostics, netStatusDetails } from '../net/diagnostics.js';
@@ -57,6 +58,7 @@ export class Game {
     // إعدادات الوضع أونلاين (null = لعب فردي محلي)
     this.netCfg = net;
     this.net = null;
+    this.authority = new GameAuthority(this, null);
     this.netStatus = null;
     /** @type {Map<string, Player>} لاعبون بعيدون (P2P) */
     this.remotePlayers = new Map();
@@ -247,6 +249,8 @@ export class Game {
       try { this.net.stop(); } catch { /* ignore */ }
       this.net = null;
     }
+    this.authority.active = false;
+    this.authority.net = null;
     if (typeof this._netDisp === 'function') {
       try { this._netDisp(); } catch { /* ignore */ }
       this._netDisp = null;
@@ -268,10 +272,12 @@ export class Game {
   initNet() {
     const cfg = this.netCfg;
     if (!cfg || !cfg.token || this.net || typeof RTCPeerConnection === 'undefined') return;
+    this.authority = new GameAuthority(this, null);
     this.net = new WebRTCConnectionManager({
       room: cfg.room || 'main',
       token: cfg.token,
       iceServers: cfg.iceServers || [],
+      authority: true,
       localProfile: {
         name: this.player.name,
         avatar: this.player.avatar,
@@ -281,11 +287,17 @@ export class Game {
       },
       onRemoteMove: (peerId, sample) => this.applyRemoteSample(peerId, sample),
       onRemoteEvent: (peerId, msg) => this.onRemoteEvent(peerId, msg),
-      onRemoteGone: (peerId) => this.removeRemotePlayer(peerId),
+      // خروج peer من المجموعة القريبة لا يعني خروجه من الغرفة:
+      // الحذف النهائي بيجي فقط من رسالة 'leave' بتاعة السيرفر.
+      onRemoteGone: (peerId) => {
+        if (!this.authority.isActive) this.removeRemotePlayer(peerId);
+      },
+      onGameMessage: (msg) => this.authority.onMessage(msg),
       onStatus: (s) => {
         this.netStatus = s;
       },
     });
+    this.authority.net = this.net;
     this.net.start();
     if (typeof window !== 'undefined') {
       window.__net = this.net;
@@ -420,7 +432,9 @@ export class Game {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     for (const [peerId, p] of this.remotePlayers) {
       const buf = this.remoteBuffers.get(peerId);
-      const s = buf ? buf.sample(now) : null;
+      // لو P2P توقّف، ما نرجّعش نعرض عينات قديمة فوق موضع السيرفر الخشن.
+      const fresh = buf && buf.lastAt && now - buf.lastAt < 1500;
+      const s = fresh ? buf.sample(now) : null;
       if (s) {
         const dx = s.x - p.x;
         const dy = s.y - p.y;
@@ -609,7 +623,10 @@ export class Game {
     p.angle = p.aimAngle;
     this.audio.dash ? this.audio.dash() : this.audio.ui();
     this.camera.addShake(0.12);
-    if (this.net) this.net.sendEvent('event', { e: 'dash' });
+    if (this.net) {
+      this.net.sendEvent('event', { e: 'dash' });
+      this.net.noteDash();
+    }
   }
 
   useAbility() {
@@ -934,6 +951,17 @@ export class Game {
   }
 
   hitPlayer(victim, bullet, attackerId, attackerIsBot) {
+    if (this.authority.isActive) {
+      // الضرر/القتال موثّق من السيرفر: نبعت نية الهجوم فقط ونعرض أثر الرصاصة.
+      if (attackerId === this.selfId && victim !== this.player) {
+        this.authority.send('atk', { target: victim.id });
+        this.particles.burst(bullet.x, bullet.y, 6, {
+          color: bullet.color, speed: 120, life: 0.22, size: 2.5,
+        });
+        return true;
+      }
+      return false;
+    }
     const zone = this.world.zoneAt(victim.x, victim.y);
     if (zone && zone.kind === 'safe') return false;
     if (!victim.canBeHit(this.time)) {
@@ -1124,7 +1152,14 @@ export class Game {
       else if (t.act.kind === 'board') this.openLeaderboard();
       return;
     }
-    if (t.kind === 'box') this.openBox(t.box);
+    if (t.kind === 'box') {
+      if (this.authority.isActive) {
+        // السيرفر يختار السؤال ويحتفظ بالإجابة الصحيحة؛ لا يوجد سؤال محلي.
+        this.authority.send('interact');
+        return;
+      }
+      this.openBox(t.box);
+    }
   }
 
   openBox(box) {
@@ -1163,6 +1198,11 @@ export class Game {
   }
 
   answerQuestion(choice) {
+    if (this.authority.isActive) {
+      // نبعت رقم الاختيار فقط؛ المكافآت/الصحة بتتحسب على السيرفر.
+      this.authority.send('answer', { choice });
+      return;
+    }
     const box = this.activeBox;
     if (!box) return;
     const question = this.currentQuestion;
@@ -1228,6 +1268,11 @@ export class Game {
   // ------------------------------------------------------------
   updateArena(dt) {
     const ev = this.arena;
+    if (this.authority && this.authority.isActive) {
+      // السيرفر يدير بداية/نهاية الحلبة، تقلّص الدايرة، الضرر والمكافأة.
+      if (ev.active) ev.remaining = Math.max(0, ev.remaining - dt);
+      return;
+    }
     if (!ev.active) {
       if (this.time >= ev.nextAt) this.startArena();
       return;
@@ -1528,6 +1573,15 @@ export class Game {
   }
 
   tryBank(fromButton) {
+    if (this.authority.isActive) {
+      // البنك إيداع موثّق من السيرفر (المسافة تُفحص هناك).
+      if (fromButton && !this.interactTarget) {
+        this.hint('اقترب من البنك في الساحة الآمنة 🏦', 2600);
+        return;
+      }
+      this.authority.send('interact');
+      return;
+    }
     const p = this.player;
     const near = Math.hypot(p.x - 1800, p.y - 1110) < 120;
     if (!near && fromButton) {
