@@ -19,6 +19,7 @@ import {
 import LevelBadge from '../components/LevelBadge';
 import StatCard from '../components/StatCard';
 import ProgressBar from '../components/ProgressBar';
+import PointsWallet from '../components/PointsWallet';
 import { getAllFiles } from '../lib/localFileSystem';
 import { grandTotalPoints } from '../lib/stats';
 import { gradeLabelKey } from '../lib/grades';
@@ -52,6 +53,13 @@ export default function Profile() {
   const [pushStatus, setPushStatus] = useState<PushStatus | null>(null);
   const [soundOn, setSoundOn] = useState(() => !isNotificationSoundMuted());
   const showIosHint = isIOS() && !isStandalonePwa();
+  const [showGameDemo, setShowGameDemo] = useState(false);
+  const [gameDemo, setGameDemo] = useState<{ attemptsLeft: number } | null>(null);
+
+  const startGameDemo = () => {
+    setGameDemo({ attemptsLeft: 3 });
+    setShowGameDemo(true);
+  };
 
   const refreshPushStatus = () => {
     void getPushStatus().then(setPushStatus);
@@ -168,7 +176,7 @@ export default function Profile() {
                 {user.role === 'admin' ? t('profile.admin') : t('profile.student')}
               </span>
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
               <div>
                 <div className="text-xs text-gray-500">{t('profile.phone')}</div>
                 <div dir="ltr" className="truncate font-bold">{user.phone}</div>
@@ -201,7 +209,32 @@ export default function Profile() {
       <div className="grid gap-6 lg:grid-cols-3">
         {/* ===== العمود الرئيسي: التقدم والملفات ===== */}
         <div className="space-y-6 lg:col-span-2">
-          {stats && (
+          {showGameDemo && (
+        <div className="card-fire rounded-2xl p-5 sm:p-6 mb-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-extrabold">{t('profile.gameDemoTitle')}</h2>
+            <button
+              type="button"
+              onClick={() => setShowGameDemo(false)}
+              className="btn-ghost-fire text-sm text-gray-400 hover:text-fire-300"
+            >
+              ✕
+            </button>
+          </div>
+          <p className="text-sm text-gray-500 mb-4">
+            {t('profile.gameDemoDesc', { attemptsLeft: gameDemo?.attemptsLeft ?? 0 })}
+          </p>
+          <button
+            type="button"
+            onClick={() => void startGameDemo()}
+            className="btn-fire rounded-xl px-5 py-2.5 text-sm font-bold text-white w-full"
+          >
+            {t('profile.gameDemoStart')}
+          </button>
+        </div>
+      )}
+
+      {stats && (
             <div className="card-fire rounded-2xl p-5 sm:p-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-extrabold">{t('profile.levelProgress')}</h2>
@@ -215,6 +248,8 @@ export default function Profile() {
               <p className="mt-1 text-xs text-gray-500">{t('profile.examPointsHint')}</p>
             </div>
           )}
+
+          <PointsWallet />
 
           <section className="card-fire rounded-2xl p-5 sm:p-6">
             <h2 className="mb-4 font-extrabold">💻 {t('profile.savedCode')}</h2>

@@ -173,9 +173,9 @@ export default function TopStudentCertificate() {
 
                   <p className="mx-auto mt-7 max-w-md text-sm italic leading-relaxed text-gray-500">{t('top.certificateMsg')}</p>
 
-                  <div className="mx-auto mt-12 flex items-end justify-between gap-6">
+                  <div className="mx-auto mt-12 flex items-end justify-between gap-6 sm:flex-row">
                     <div className="text-center">
-                      <div className="w-40 border-t-2 border-gray-400 pt-2.5 text-base font-black text-gray-700 sm:w-44">
+                      <div className="w-full sm:w-44 border-t-2 border-gray-400 pt-2.5 text-base font-black text-gray-700">
                         {lang === 'ar' ? 'مصطفى بكير' : 'Mostafa Bakir'}
                       </div>
                       <div className="mt-1 text-xs text-gray-500">{t('top.founderTitle')}</div>
@@ -184,7 +184,7 @@ export default function TopStudentCertificate() {
                       <img src="/logo.webp" alt="" />
                       <span>DR CODE</span>
                     </div>
-                    <div className="text-center">
+                    <div>
                       <div className="pt-2.5 text-base font-black text-gray-700" dir="ltr">
                         {new Date().toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB', {
                           year: 'numeric',

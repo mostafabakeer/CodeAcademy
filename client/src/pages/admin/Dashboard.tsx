@@ -174,6 +174,44 @@ export default function Dashboard() {
           ))}
         </div>
       </section>
+
+      {/* إدارة اللاعبين */}
+      <section>
+        <div className="section-label mb-3">
+          <span className="h-px flex-1 bg-gradient-to-r from-fire-500/60 to-transparent" />
+          🎮 {t('admin.managePlayers')}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              action: 'lockAll',
+              icon: '🔒',
+              label: t('admin.lockAllPlayers'),
+              color: 'from-fire-600 to-ember-500',
+              description: t('admin.lockAllPlayersDesc'),
+            },
+            {
+              action: 'enableSpecific',
+              icon: '✨',
+              label: t('admin.enablePlayers'),
+              color: 'from-emerald-500 to-teal-500',
+              description: t('admin.enablePlayersDesc'),
+            },
+          ].map((a, i) => (
+            <motion.div key={a.action} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 + i * 0.05 }}>
+              <div className={`grid-brand grid-brand-hover p-5 rounded-3xl border border-${a.color.split('to')[0]}/${a.color.includes('to') ? a.color.split('to')[1] : '500'}`}>
+                <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${a.color}">
+                  <span className="text-lg">{a.icon}</span>
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-white">{a.label}</h3>
+                  <p className="mt-1 text-sm text-gray-400">{a.description}</p>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

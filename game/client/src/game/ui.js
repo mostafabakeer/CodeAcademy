@@ -74,6 +74,9 @@ export class UI {
       flash: $('game-flash'),
       vignette: $('vignette'),
       net: $('hud-net'),
+      pvpChip: $('pvp-chip'),
+      pvpChipCount: $('pvp-chip-count'),
+      fire: $('btn-fire'),
     };
 
     this.bind();
@@ -96,6 +99,8 @@ export class UI {
     on('btn-bank', () => g.tryBank(true));
     on('btn-board', () => g.openLeaderboard());
     on('btn-customize', () => g.openCustomize());
+    on('btn-rename', () => this.openRename());
+    on('btn-wallet', () => g.openWallet());
     on('btn-mute', () => {
       const m = g.audio.toggle();
       const b = $('btn-mute');
@@ -104,6 +109,23 @@ export class UI {
     });
     on('btn-exit', () => g.requestExit());
     on('btn-help', () => g.openHelp());
+
+    // قائمة الإعدادات الجانبية (إظهار/إخفاء)
+    const menuToggle = $('btn-menu-toggle');
+    const sideActions = $('side-actions');
+    if (menuToggle && sideActions) {
+      menuToggle.addEventListener('click', (e) => {
+        e.preventDefault();
+        const open = sideActions.classList.toggle('open');
+        menuToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      sideActions.querySelectorAll('.side-actions-menu .fab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sideActions.classList.remove('open');
+          menuToggle.setAttribute('aria-expanded', 'false');
+        });
+      });
+    }
     on('quiz-close', () => this.hideQuiz());
     on('panel-close', () => this.closePanel());
     on('chat-close', () => this.toggleChat(false));
@@ -204,6 +226,15 @@ export class UI {
     if (state.interact) {
       el.interact.querySelector('b').textContent = state.interact.label;
     }
+    // بوابة PvP: شارة فوق الجويستيك + زر إطلاق باهت طول ما اللاعب مقفول (أونلاين فقط).
+    const pvpLocked = !!(this.game.authority && this.game.authority.isActive) && p.pvpUnlocked === false;
+    if (el.pvpChip) {
+      el.pvpChip.classList.toggle('hidden', !pvpLocked);
+      if (pvpLocked && el.pvpChipCount) {
+        el.pvpChipCount.textContent = `${Math.max(0, p.pvpCorrect | 0)}/${Math.max(1, p.pvpNeeded || 10)}`;
+      }
+    }
+    if (el.fire) el.fire.classList.toggle('pvp-locked', pvpLocked);
   }
 
   toast(msg, type = 'info', ms = 2400) {
@@ -664,6 +695,7 @@ export class UI {
         <div class="help-card"><b>القدرات</b><p>Q = اندفاع سريع (تفادي). F = قوتك الخارقة (درع / شفاء / شحن زائد / تباطؤ). اشترِ القوة وجهّزها من التخصيص أو المتجر.</p></div>
         <div class="help-card"><b>الطاقة والكوينز</b><p>الطاقة تتجدد، وكل إجابة صحيحة +20 طاقة و4–10 كوينز حسب صعوبة السؤال.</p></div>
         <div class="help-card"><b>الحماية</b><p>أول 5 دقايق ولحد مستوى 5 مش هتتأذى. بعد القتل 3 ثواني مناعة.</p></div>
+        <div class="help-card"><b>فتح PvP</b><p>في اللعب الجماعي: جاوب 10 أسئلة صح من صناديق مختلفة (كل صندوق مرة واحدة في الجلسة) عشان تقدر تهاجم لاعبين. قبل كده ممنوع تهجم ومحدش يقدر يقتلك — والعدّاد بيبدأ من الأول لو خرجت ودخلت تاني.</p></div>
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
       </div>
@@ -691,6 +723,305 @@ export class UI {
         }
       },
     });
+  }
+
+  renameErrorText(res = {}) {
+    const until = res.until ? new Date(res.until) : null;
+    const when = until && !isNaN(until)
+      ? until.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })
+      : '';
+    switch (res.error) {
+      case 'name_invalid':
+        return 'الاسم لازم يكون 2–16 حرفًا (عربي/إنجليزي/أرقام/_ ومسافة) وفيه حرف أو رقم.';
+      case 'name_reserved':
+        return 'الاسم ده محجوز للإدارة — اختار اسم تاني.';
+      case 'name_cooldown':
+        return `تقدر تغيّر اسمك مرة كل 24 ساعة.${when ? ` جرّب بعد ${when}.` : ''}`;
+      case 'unauthorized':
+        return 'انتهت الجلسة — ارجع للمنصة واضغط «العب» تاني.';
+      case 'offline':
+        return 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.';
+      default:
+        return 'تعذّر حفظ الاسم — جرّب تاني.';
+    }
+  }
+
+  openRename() {
+    const g = this.game;
+    const current = g.player.name || '';
+    const html = `
+      <div class="rename-wrap">
+        <p class="muted">الاسم الظاهر للاعبين الآخرين. من 2 إلى 16 حرفًا (عربي/إنجليزي/أرقام/_ ومسافة). تغيير الاسم متاح مرة كل 24 ساعة.</p>
+        <label class="field">
+          <span>الاسم الجديد</span>
+          <input id="rename-input" maxlength="16" autocomplete="off" spellcheck="false" value="${escapeHtml(current)}" placeholder="مثال: أحمد_كود" />
+        </label>
+        <p id="rename-msg" class="menu-error rename-msg"></p>
+        <div class="rename-actions">
+          <button id="rename-save" class="primary wide" type="button">حفظ الاسم</button>
+          <button id="rename-cancel" class="ghost wide" type="button">إلغاء</button>
+        </div>
+      </div>`;
+    this.openPanel('تغيير الاسم', html, {
+      mode: 'rename',
+      onMount: (body) => {
+        const input = body.querySelector('#rename-input');
+        const msg = body.querySelector('#rename-msg');
+        const save = body.querySelector('#rename-save');
+        const cancel = body.querySelector('#rename-cancel');
+        const setMsg = (text) => {
+          if (!msg) return;
+          msg.textContent = text || '';
+        };
+        const submit = async () => {
+          if (!input || !save || save.disabled) return;
+          if (input.value.trim() === current) {
+            setMsg('اكتب اسمًا جديدًا الأول.');
+            input.focus();
+            return;
+          }
+          save.disabled = true;
+          save.textContent = '⏳ جاري الحفظ...';
+          const res = await g.renamePlayer(input.value);
+          if (save.isConnected) {
+            save.disabled = false;
+            save.textContent = 'حفظ الاسم';
+          }
+          if (!res || !res.ok) {
+            setMsg(this.renameErrorText(res || {}));
+            return;
+          }
+          g.audio.levelUp();
+          this.closePanel();
+          this.toast(`✅ بقى اسمك: ${g.player.name}`, 'ok', 3000);
+        };
+        save?.addEventListener('click', submit);
+        cancel?.addEventListener('click', () => this.closePanel());
+        input?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') submit();
+        });
+        input?.focus();
+        input?.select?.();
+      },
+    });
+  }
+
+  // ---------------- تحويل الكوينز إلى نقاط (جسر المنصة) ----------------
+  walletErrorText(res = {}) {
+    switch (res.error) {
+      case 'insufficient_gc':
+        return `معاك ${fmt(res.coins || 0)} كوينز بس — محتاج ${fmt(res.gc || 0)} كوينز للتحويل ده.`;
+      case 'invalid_points':
+        return 'اكتب عدد نقاط صحيح (رقم صحيح من 1 لـ 1,000,000).';
+      case 'invalid_transfer':
+        return 'مفتاح العملية غير صحيح — جرّب مرة تانية.';
+      case 'platform_required':
+        return 'حساب اللعبة ده مش مربوط بحساب المنصة، فمش متاح تحويل الكوينز لنقاط. ادخل من المنصة واضغط «العب».';
+      case 'platform_blocked':
+        return res.refunded
+          ? 'حساب المنصة محظور، فتم إرجاع كوينزك.'
+          : 'حساب المنصة محظور، وحصلت مشكلة في إرجاع الكوينز — اضغط «تحويل إلى نقاط» تاني للمحاولة.';
+      case 'platform_account_missing':
+        return res.refunded
+          ? 'حساب المنصة مش موجود، فتم إرجاع كوينزك.'
+          : 'حساب المنصة مش موجود، وحصلت مشكلة في إرجاع الكوينز — اضغط «تحويل إلى نقاط» تاني للمحاولة.';
+      case 'platform_unreachable':
+        if (res.pending && !res.refunded) {
+          return 'تعذّر الاتصال بالمنصة، والنقاط لسه محجوزة في عملية التحويل — اضغط «تحويل إلى نقاط» تاني وهنكمّل نفس العملية.';
+        }
+        return res.refunded
+          ? 'تعذّر الاتصال بالمنصة، فتم إرجاع كوينزك. جرّب تاني.'
+          : 'تعذّر الاتصال بالمنصة. جرّب تاني.';
+      case 'transfer_closed':
+      case 'transfer_conflict':
+        return 'العملية دي انتهت صلاحيتها — اضغط «تحويل إلى نقاط» تاني.';
+      case 'banned':
+        return 'حسابك في اللعبة محظور.';
+      case 'unauthorized':
+        return 'انتهت الجلسة — ارجع للمنصة واضغط «العب» تاني.';
+      case 'offline':
+        return 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.';
+      default:
+        return 'تعذّر إتمام التحويل — جرّب تاني.';
+    }
+  }
+
+  openWallet() {
+    const g = this.game;
+    const html = `
+      <div class="wallet-wrap">
+        <div class="wallet-head">
+          <div class="wallet-stat"><span>كوينز اللعبة</span><b id="wallet-coins">${fmt(g.player.coins || 0)}</b></div>
+          <div class="wallet-stat"><span>سعر التحويل</span><b>1 نقطة = 10 كوينز</b></div>
+        </div>
+        <p class="muted" id="wallet-link-note">حوّل كوينزك من اللعبة لنقاط في حساب المنصة. التحويل مفتوح بدون حد يومي.</p>
+        <label class="field">
+          <span>عدد النقاط</span>
+          <input id="wallet-points" type="number" inputmode="numeric" min="1" step="1" placeholder="مثال: 5" />
+        </label>
+        <p class="muted" id="wallet-cost">التكلفة: 0 كوينز</p>
+        <p id="wallet-msg" class="menu-error wallet-msg"></p>
+        <button id="wallet-convert" class="primary wide" type="button">تحويل إلى نقاط</button>
+        <div class="wallet-history">
+          <div class="wallet-history-title">آخر عمليات التحويل</div>
+          <div id="wallet-list"><p class="muted">جاري تحميل آخر العمليات...</p></div>
+        </div>
+      </div>`;
+
+    this.openPanel('تحويل الكوينز إلى نقاط', html, {
+      mode: 'wallet',
+      onMount: (body) => {
+        const input = body.querySelector('#wallet-points');
+        const cost = body.querySelector('#wallet-cost');
+        const msg = body.querySelector('#wallet-msg');
+        const btn = body.querySelector('#wallet-convert');
+        const coinsEl = body.querySelector('#wallet-coins');
+        const list = body.querySelector('#wallet-list');
+        const note = body.querySelector('#wallet-link-note');
+        let linked = true;
+        let busy = false;
+        let pendingKey = null;
+        let pendingPoints = 0;
+
+        const setMsg = (text, ok = false) => {
+          if (!msg) return;
+          msg.textContent = text || '';
+          msg.classList.toggle('ok', !!ok);
+        };
+        const coinsNow = () => Math.round(g.player.coins || 0);
+        const pointsValue = () => {
+          const raw = input ? String(input.value || '').trim() : '';
+          if (!/^\d+$/.test(raw)) return null;
+          const n = Number(raw);
+          return Number.isSafeInteger(n) && n >= 1 && n <= 1000000 ? n : null;
+        };
+        const isPendingRetry = (p) => pendingKey !== null && pendingPoints === p;
+        const refresh = () => {
+          const p = pointsValue();
+          const retry = !!p && isPendingRetry(p);
+          const coins = coinsNow();
+          if (cost) {
+            if (!p) cost.textContent = 'التكلفة: 0 كوينز';
+            else if (retry) cost.textContent = `إكمال العملية المعلّقة: ${fmt(p * 10)} كوينز محجوزة بالفعل`;
+            else if (p * 10 > coins) cost.textContent = `التكلفة: ${fmt(p * 10)} كوينز — معاك ${fmt(coins)} كوينز بس`;
+            else cost.textContent = `التكلفة: ${fmt(p * 10)} كوينز`;
+          }
+          if (btn) btn.disabled = busy || !linked || !p || (!retry && p * 10 > coins);
+          if (coinsEl) coinsEl.textContent = fmt(coins);
+        };
+        const timeText = (iso) => {
+          if (!iso) return '';
+          const d = new Date(iso);
+          return isNaN(d) ? '' : d.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+        };
+        const statusText = { pending: 'قيد التنفيذ', completed: 'تم', refunded: 'تم الإرجاع', failed: 'فشل' };
+        const renderList = (transfers) => {
+          if (!list) return;
+          const rows = Array.isArray(transfers) ? transfers.slice(0, 10) : [];
+          if (!rows.length) {
+            list.innerHTML = '<p class="muted">مفيش عمليات تحويل لسه.</p>';
+            return;
+          }
+          list.innerHTML = rows.map((t) => {
+            const outgoing = t.from === 'game';
+            const title = outgoing ? 'تحويل من اللعبة للمنصة' : 'تحويل من المنصة للعبة';
+            const amount = outgoing ? `+${fmt(t.points)} نقطة` : `+${fmt(t.gc)} كوينز`;
+            const st = statusText[t.status] || t.status || '';
+            return `<div class="wallet-row ${outgoing ? 'out' : 'in'}">
+              <div><b>${escapeHtml(title)}</b><span>${escapeHtml(timeText(t.at))}</span></div>
+              <div class="wallet-row-amt"><b>${escapeHtml(amount)}</b><span>${escapeHtml(st)}</span></div>
+            </div>`;
+          }).join('');
+        };
+        const load = async () => {
+          const data = await g.loadWalletInfo();
+          linked = !!(data && data.linked);
+          if (data && data.transfers) {
+            renderList(data.transfers);
+            // استرجاع عملية معلّقة (اتخصم كوينز ومستنية تأكيد المنصة) بعد إعادة
+            // فتح النافذة أو تحديث الصفحة، عشان نفس مفتاح الـ idempotency يكمّلها.
+            const pending = (data.transfers || []).find(
+              (t) => t && t.from === 'game' && t.status === 'pending' && typeof t.id === 'string' && t.id.startsWith('g:') && Number(t.points) >= 1,
+            );
+            if (pending && pendingKey === null) {
+              pendingKey = pending.id.slice(2);
+              pendingPoints = Number(pending.points) || 0;
+              if (input && !input.value && pendingPoints > 0) input.value = String(pendingPoints);
+              if (msg && !msg.textContent) {
+                setMsg(`عندك عملية تحويل معلّقة (${fmt(pendingPoints)} نقطة) — اضغط «تحويل إلى نقاط» لإكمالها.`);
+              }
+            }
+          }
+          if (note) {
+            note.textContent = linked
+              ? 'حوّل كوينزك من اللعبة لنقاط في حساب المنصة. التحويل مفتوح بدون حد يومي.'
+              : 'حساب اللعبة ده مش مربوط بحساب المنصة، فمش متاح تحويل الكوينز لنقاط. ادخل من المنصة واضغط «العب».';
+          }
+          refresh();
+        };
+        const submit = async () => {
+          if (busy || !linked) return;
+          const p = pointsValue();
+          if (!p) {
+            setMsg('اكتب عدد نقاط صحيح (رقم صحيح من 1 لـ 1,000,000).');
+            return;
+          }
+          if (p * 10 > coinsNow() && !isPendingRetry(p)) {
+            setMsg(`معاك ${fmt(coinsNow())} كوينز بس — محتاج ${fmt(p * 10)} كوينز للتحويل ده.`);
+            return;
+          }
+          if (pendingKey === null || pendingPoints !== p) {
+            pendingKey = (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+              ? globalThis.crypto.randomUUID()
+              : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+            pendingPoints = p;
+          }
+          busy = true;
+          setMsg('');
+          if (btn) btn.textContent = '⏳ جاري التحويل...';
+          refresh();
+          const res = await g.convertCoinsToPoints(p, pendingKey);
+          busy = false;
+          if (!btn.isConnected) return;
+          btn.textContent = 'تحويل إلى نقاط';
+          if (res && res.ok) {
+            pendingKey = null;
+            pendingPoints = 0;
+            g.audio.levelUp();
+            if (input) input.value = '';
+            setMsg(`✅ تم تحويل ${fmt(res.gc)} كوينز إلى ${fmt(res.points)} نقطة في حساب المنصة.`, true);
+            this.toast(`✅ +${fmt(res.points)} نقطة في حساب المنصة`, 'ok', 3000);
+            refresh();
+            load();
+          } else {
+            const err = (res && res.error) || 'server';
+            if (!(res && res.retryable)) {
+              pendingKey = null;
+              pendingPoints = 0;
+            }
+            setMsg(this.walletErrorText(res || {}));
+            refresh();
+            if (err !== 'invalid_points' && err !== 'platform_required') load();
+          }
+        };
+        input?.addEventListener('input', () => {
+          setMsg('');
+          refresh();
+        });
+        btn?.addEventListener('click', submit);
+        input?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') submit();
+        });
+        this._walletRefresh = refresh;
+        refresh();
+        load();
+      },
+    });
+  }
+
+  onWalletCoins() {
+    // مزامنة رصيد الكوينز مع نافذة التحويل لو مفتوحة وقت رسالة WebSocket.
+    if (this.panelMode === 'wallet' && typeof this._walletRefresh === 'function') this._walletRefresh();
   }
 
   renderExit(info) {

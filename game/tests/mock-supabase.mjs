@@ -41,8 +41,14 @@ function handle(method, url, body) {
   if (table === 'profiles') {
     if (method === 'GET') {
       const id = eqFilter(params, 'id');
+      const uid = eqFilter(params, 'platform_uid');
       const uname = eqFilter(params, 'username_lower');
-      const rows = profiles.filter((p) => (id ? p.id === id : true) && (uname ? p.username_lower === uname : true));
+      const rows = profiles.filter(
+        (p) =>
+          (id ? p.id === id : true) &&
+          (uid ? p.platform_uid === uid : true) &&
+          (uname ? p.username_lower === uname : true),
+      );
       return { status: 200, body: rows };
     }
     if (method === 'POST') {

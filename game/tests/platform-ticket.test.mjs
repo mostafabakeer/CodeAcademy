@@ -12,8 +12,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gamePlayLink } from '../../src/worker.js';
-import { playTicketData, platformUsername, apiFetch } from '../worker/src/api.js';
-import { verifyToken } from '../worker/src/auth.js';
+import {
+  playTicketData,
+  platformUsername,
+  apiFetch,
+  normalizeDisplayName,
+  isValidDisplayName,
+  isReservedDisplayName,
+} from '../worker/src/api.js';
+import { verifyToken, readCookie } from '../worker/src/auth.js';
 import { hmacSign, textToB64url } from '../worker/src/admin.js';
 
 const BRIDGE = 'bridge-secret-for-tests';
@@ -171,9 +178,24 @@ function makeGameEnv() {
         if (p) Object.assign(p, body);
         return jsonRes(p ? [p] : []);
       }
-      const m = /username_lower=eq\.([^&]+)/.exec(u);
-      const lower = m ? decodeURIComponent(m[1]) : '';
-      return jsonRes(store.profiles.filter((p) => String(p.username).toLowerCase() === lower));
+      const param = (key) => {
+        const m = new RegExp(`[?&]${key}=eq\\.([^&]+)`).exec(u);
+        return m ? decodeURIComponent(m[1]) : null;
+      };
+      const id = param('id');
+      const uid = param('platform_uid');
+      const lower = param('username_lower');
+      return jsonRes(
+        store.profiles.filter(
+          (p) =>
+            (id === null || p.id === id) &&
+            (uid === null || p.platform_uid === uid) &&
+            (lower === null || String(p.username).toLowerCase() === lower),
+        ),
+      );
+    }
+    if (u.startsWith('http://sb.local/rest/v1/inventory')) {
+      return jsonRes([], 200);
     }
     if (u.startsWith('http://sb.local/rest/v1/audit')) {
       if (method === 'POST') store.audit.push(body);
@@ -191,6 +213,25 @@ const post = (path, body) =>
     body: JSON.stringify(body),
   });
 const call = (env, path, body) => apiFetch(post(path, body), env, new URL(`https://game.local/api${path}`));
+
+/** طلب كامل بترويسات مخصّصة (كوكي/أوريجين) مع جسم JSON اختياري. */
+function callFull(env, path, { method = 'GET', body, headers = {}, origin = 'https://game.local' } = {}) {
+  const req = new Request(`${origin}/api${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: body !== undefined && method !== 'GET' ? JSON.stringify(body) : undefined,
+  });
+  return apiFetch(req, env, new URL(req.url));
+}
+
+function cookieToken(res, name = 'drc_session') {
+  const raw = res.headers.get('set-cookie') || '';
+  const m = new RegExp(`${name}=([^;]*)`).exec(raw);
+  return m ? decodeURIComponent(m[1]) : '';
+}
 
 test('/api/auth/platform: أول دخول ينشئ حساب لعبة مربوط بالطالب، والدخول التاني يعيد نفس الحساب', async (t) => {
   const { env, store, handler } = makeGameEnv();
@@ -278,4 +319,278 @@ test('/api/auth/platform: تذكرة غلط → 401، وحساب موقوف → 
   const banned = await call(env, '/auth/platform', { ticket });
   assert.equal(banned.status, 403);
   assert.equal((await banned.json()).error, 'banned');
+});
+
+// ---------------------------------------------------------------- الهوية الدائمة + الكوكي + الاسم
+test('/api/auth/platform: يربط الحساب بـ platform_uid ويحفظ display_name ويصدر كوكي HttpOnly، والاسم المعدّل من اللعبة هو اللي يفضل', async (t) => {
+  const { env, store, handler } = makeGameEnv();
+  await withFetch(t, handler);
+  const ticket = await signTicket({ typ: 'play', uid: '101', name: 'أحمد علي', grade: 12, exp: NOW + 60_000 });
+
+  const r1 = await callFull(env, '/auth/platform', { method: 'POST', body: { ticket } });
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  const setCookie = r1.headers.get('set-cookie') || '';
+  assert.match(setCookie, /^drc_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Path=\//);
+  assert.match(setCookie, /Max-Age=2592000/);
+  assert.match(setCookie, /Secure/);
+  assert.equal(cookieToken(r1), d1.token);
+  assert.equal(
+    readCookie(new Request('https://game.local/', { headers: { cookie: `x=1; drc_session=${encodeURIComponent(d1.token)}` } }), 'drc_session'),
+    d1.token,
+  );
+  assert.equal(d1.profile.displayName, 'أحمد علي');
+  assert.equal(d1.profile.platform, true);
+  assert.equal(store.profiles.length, 1);
+  assert.equal(store.profiles[0].platform_uid, '101');
+  assert.equal(store.profiles[0].display_name, 'أحمد علي');
+  assert.ok(store.profiles[0].platform_linked_at);
+
+  // /me بالكوكي فقط يرجع توكن منصة مجدد + كوكي 30 يوم
+  const me = await callFull(env, '/me', {
+    headers: { cookie: `drc_session=${encodeURIComponent(d1.token)}` },
+  });
+  assert.equal(me.status, 200);
+  const md = await me.json();
+  assert.equal(md.profile.displayName, 'أحمد علي');
+  assert.match(me.headers.get('set-cookie') || '', /Max-Age=2592000/);
+  const refreshed = await verifyToken(md.token, JWT);
+  assert.equal(refreshed.pid, d1.profile.id);
+  assert.equal(refreshed.auth, 'platform');
+
+  // تغيير الاسم من اللعبة بالكوكي فقط (بدون Authorization) + محاولة تمرير حقول أخرى
+  const rename = await callFull(env, '/profile/name', {
+    method: 'POST',
+    headers: { cookie: `drc_session=${encodeURIComponent(d1.token)}` },
+    body: { displayName: '  نجم   الكود  ', grade: 10, coins: 999999, platform_uid: 'hacker' },
+  });
+  assert.equal(rename.status, 200);
+  const rd = await rename.json();
+  assert.equal(rd.ok, true);
+  assert.equal(rd.profile.displayName, 'نجم الكود');
+  assert.equal(store.profiles[0].display_name, 'نجم الكود');
+  assert.equal(store.profiles[0].grade, 12, 'الصف لا يتغير من طلب الاسم');
+  assert.equal(store.profiles[0].coins, 0, 'الكوينز لا تتغير من طلب الاسم');
+  assert.equal(store.profiles[0].platform_uid, '101');
+  assert.ok(store.profiles[0].name_changed_at);
+  assert.equal(store.audit.filter((a) => a.kind === 'rename').length, 1);
+
+  // دخول تاني من المنصة بتذكرة فيها اسم مختلف → نفس الحساب والاسم المعدّل يفضل
+  const again = await signTicket({ typ: 'play', uid: '101', name: 'اسم تاني', grade: 11, exp: NOW + 60_000 });
+  const d2 = await (await callFull(env, '/auth/platform', { method: 'POST', body: { ticket: again } })).json();
+  assert.equal(d2.ok, true);
+  assert.equal(d2.created, false);
+  assert.equal(d2.profile.id, d1.profile.id);
+  assert.equal(d2.displayName, 'نجم الكود');
+  assert.equal(d2.profile.displayName, 'نجم الكود');
+  assert.equal(store.profiles.length, 1);
+  assert.equal(store.profiles[0].grade, 11, 'الصف من المنصة يُحدَّث');
+});
+
+test('/api/auth/platform: البحث بـ platform_uid أولًا حتى لو تغيّر username المشتق من السر', async (t) => {
+  const { env, store, handler } = makeGameEnv();
+  await withFetch(t, handler);
+  const ticket = await signTicket({ typ: 'play', uid: '202', name: 'ليلى', grade: 10, exp: NOW + 60_000 });
+  const d1 = await (await callFull(env, '/auth/platform', { method: 'POST', body: { ticket } })).json();
+  assert.equal(d1.ok, true);
+  assert.equal(store.profiles.length, 1);
+
+  // محاكاة دوران السر: اسم المستخدم المشتق اتغيّر في القاعدة
+  store.profiles[0].username = 'rotated_name';
+  store.profiles[0].username_lower = 'rotated_name';
+  const d2 = await (await callFull(env, '/auth/platform', { method: 'POST', body: { ticket } })).json();
+  assert.equal(d2.ok, true);
+  assert.equal(d2.created, false);
+  assert.equal(d2.profile.id, d1.profile.id);
+  assert.equal(store.profiles.length, 1);
+});
+
+test('/register + /me + /logout: كوكي جلسة للتوكن، تجديده من /me بالكوكي فقط، ومسحه عند الخروج', async (t) => {
+  const { env, handler } = makeGameEnv();
+  await withFetch(t, handler);
+  const reg = await callFull(env, '/register', { method: 'POST', body: { username: 'ahmed_code', pin: '1234', grade: 11 } });
+  assert.equal(reg.status, 200);
+  const rd = await reg.json();
+  assert.equal(rd.profile.displayName, 'ahmed_code');
+  const sc = reg.headers.get('set-cookie') || '';
+  assert.match(sc, /^drc_session=/);
+  assert.match(sc, /HttpOnly/);
+  assert.match(sc, /Max-Age=604800/);
+  assert.equal(cookieToken(reg), rd.token);
+
+  const t0 = await verifyToken(cookieToken(reg), JWT);
+  assert.equal(t0.pid, rd.profile.id);
+  assert.equal(t0.auth, undefined);
+
+  // /me بالكوكي فقط → توكن جديد + كوكي جديدة
+  const me = await callFull(env, '/me', { headers: { cookie: `drc_session=${encodeURIComponent(rd.token)}` } });
+  assert.equal(me.status, 200);
+  const md = await me.json();
+  assert.equal(md.ok, true);
+  assert.equal(md.profile.id, rd.profile.id);
+  assert.ok(md.token);
+  assert.equal(cookieToken(me), md.token);
+  assert.match(me.headers.get('set-cookie') || '', /HttpOnly/);
+  const t1 = await verifyToken(md.token, JWT);
+  assert.equal(t1.pid, rd.profile.id);
+
+  // توكن أفضل من الكوكي لو الاتنين موجودين
+  const me2 = await callFull(env, '/me', {
+    headers: { cookie: 'drc_session=garbage', authorization: `Bearer ${md.token}` },
+  });
+  assert.equal(me2.status, 200);
+
+  // بدون توكن/كوكي → 401
+  assert.equal((await callFull(env, '/me')).status, 401);
+
+  // تسجيل الخروج يمسح الكوكي
+  const out = await callFull(env, '/logout', { method: 'POST' });
+  assert.equal(out.status, 200);
+  const outSc = out.headers.get('set-cookie') || '';
+  assert.match(outSc, /^drc_session=;/);
+  assert.match(outSc, /Max-Age=0/);
+  assert.match(outSc, /HttpOnly/);
+  assert.equal(cookieToken(out), '');
+});
+
+test('/api/profile/name: تحقق الاسم، المحجوز، التقادم (24 ساعة)، نفس الاسم بدون عقوبة، وسجل التدقيق', async (t) => {
+  const { env, store, handler } = makeGameEnv();
+  await withFetch(t, handler);
+  const reg = await callFull(env, '/register', { method: 'POST', body: { username: 'ahmed_code', pin: '1234', grade: 11 } });
+  const { token } = await reg.json();
+  const auth = { authorization: `Bearer ${token}` };
+  const rename = (displayName, headers = auth) =>
+    callFull(env, '/profile/name', { method: 'POST', headers, body: { displayName } });
+
+  // بدون جلسة
+  assert.equal((await rename('نور', {})).status, 401);
+
+  // أسماء غير صالحة
+  for (const bad of ['', 'a', ' a ', 'أحمد@', '😀😀', '---', '   ']) {
+    const r = await rename(bad);
+    assert.equal(r.status, 400, `مرفوض: ${JSON.stringify(bad)}`);
+    assert.equal((await r.json()).error, 'name_invalid');
+  }
+  // أسماء محجوزة (مع تطبيع الهمزات/التشكيل/المسافات)
+  for (const reserved of ['admin', 'Admin', 'Doctor', 'مدرس', 'أدمن', 'مُشرف']) {
+    const r = await rename(reserved);
+    assert.equal(r.status, 400, `محجوز: ${reserved}`);
+    assert.equal((await r.json()).error, 'name_reserved');
+  }
+  assert.equal(store.profiles[0].display_name, undefined, 'لا تغيير في القاعدة بعد الطلبات المرفوضة');
+
+  // تغيير صالح مع تطبيع (مسافات زيادة + محرف صفري العرض)
+  const ok1 = await rename('  نور\u200B   الدين  ');
+  assert.equal(ok1.status, 200);
+  const ok1d = await ok1.json();
+  assert.equal(ok1d.ok, true);
+  assert.equal(ok1d.profile.displayName, 'نور الدين');
+  assert.match(ok1d.cooldownUntil, /^\d{4}-\d{2}-\d{2}T/);
+  const until = Date.parse(ok1d.cooldownUntil);
+  assert.ok(until - Date.now() > 23 * 3600 * 1000 && until - Date.now() <= 24 * 3600 * 1000);
+  const changedAt = store.profiles[0].name_changed_at;
+  assert.ok(changedAt);
+  assert.equal(store.profiles[0].display_name, 'نور الدين');
+  const renameAudits = () => store.audit.filter((a) => a.kind === 'rename');
+  assert.equal(renameAudits().length, 1);
+  assert.equal(renameAudits()[0].payload.from, 'ahmed_code');
+  assert.equal(renameAudits()[0].payload.to, 'نور الدين');
+  // /me يرى الاسم الجديد
+  const me = await (await callFull(env, '/me', { headers: auth })).json();
+  assert.equal(me.profile.displayName, 'نور الدين');
+
+  // نفس الاسم خلال فترة التقادم → نجاح بدون تغيير
+  const same = await rename('نور الدين');
+  assert.equal(same.status, 200);
+  const sd = await same.json();
+  assert.equal(sd.ok, true);
+  assert.equal(sd.unchanged, true);
+  assert.equal(store.profiles[0].name_changed_at, changedAt, 'لا تتغير لحظة آخر تغيير');
+  assert.equal(renameAudits().length, 1);
+
+  // اسم مختلف خلال 24 ساعة → 429 مع موعد متاح
+  const cool = await rename('نور تاني');
+  assert.equal(cool.status, 429);
+  const cd = await cool.json();
+  assert.equal(cd.error, 'name_cooldown');
+  assert.equal(cd.until, ok1d.cooldownUntil);
+  assert.equal(store.profiles[0].display_name, 'نور الدين');
+
+  // بعد مرور 24 ساعة → مسموح
+  store.profiles[0].name_changed_at = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+  const ok2 = await rename('نور تاني');
+  assert.equal(ok2.status, 200);
+  const ok2d = await ok2.json();
+  assert.equal(ok2d.ok, true);
+  assert.equal(ok2d.profile.displayName, 'نور تاني');
+  assert.equal(renameAudits().length, 2);
+});
+
+test('CORS: قائمة مسموحة ديناميكية مع credentials، ورفض الأصل الغريب، وبدون Origin → *', async (t) => {
+  const { env, handler } = makeGameEnv();
+  await withFetch(t, handler);
+  const reg = await callFull(env, '/register', { method: 'POST', body: { username: 'cors_user', pin: '1234', grade: 11 } });
+  const { token } = await reg.json();
+
+  // preflight من أصل المنصة المسموح
+  const pre = await callFull(env, '/profile/name', {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://codeacademy2.drcode.workers.dev',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type',
+    },
+  });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), 'https://codeacademy2.drcode.workers.dev');
+  assert.equal(pre.headers.get('access-control-allow-credentials'), 'true');
+  assert.match(pre.headers.get('access-control-allow-headers') || '', /authorization/);
+
+  // طلب فعلي من أصل مسموح
+  const ok = await callFull(env, '/me', {
+    headers: { origin: 'https://codeacademy2.drcode.workers.dev', authorization: `Bearer ${token}` },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://codeacademy2.drcode.workers.dev');
+  assert.equal(ok.headers.get('access-control-allow-credentials'), 'true');
+  assert.equal(ok.headers.get('vary'), 'Origin');
+  assert.equal(ok.headers.get('cache-control'), 'no-store');
+
+  // أصل غريب → ممنوع
+  const evil = await callFull(env, '/health', { headers: { origin: 'https://evil.example' } });
+  assert.equal(evil.status, 200);
+  assert.equal(evil.headers.get('access-control-allow-origin'), null);
+  assert.equal(evil.headers.get('access-control-allow-credentials'), null);
+
+  // نفس الأصل (اللعبة نفسها) → مسموح حتى لو مش في القائمة
+  const same = await callFull(env, '/health', { headers: { origin: 'https://game.local' } });
+  assert.equal(same.headers.get('access-control-allow-origin'), 'https://game.local');
+
+  // بدون Origin → * بدون credentials
+  const anon = await callFull(env, '/health');
+  assert.equal(anon.headers.get('access-control-allow-origin'), '*');
+  assert.equal(anon.headers.get('access-control-allow-credentials'), null);
+
+  // env.ALLOWED_ORIGINS يضيف أصلًا مخصصًا
+  env.ALLOWED_ORIGINS = 'https://custom.example/, https://two.example';
+  const custom = await callFull(env, '/health', { headers: { origin: 'https://custom.example' } });
+  assert.equal(custom.headers.get('access-control-allow-origin'), 'https://custom.example');
+  assert.equal(custom.headers.get('access-control-allow-credentials'), 'true');
+});
+
+test('display name helpers: التطبيع، الصلاحية، والمحجوز', () => {
+  assert.equal(normalizeDisplayName('  أحمد\u200B   علي  '), 'أحمد علي');
+  assert.equal(normalizeDisplayName('abcdefghijklmnopq'), 'abcdefghijklmnop');
+  assert.equal(normalizeDisplayName(null), '');
+  assert.equal(isValidDisplayName('نور_2026'), true);
+  assert.equal(isValidDisplayName('a'), false);
+  assert.equal(isValidDisplayName('--'), false);
+  assert.equal(isValidDisplayName('😀😀'), false);
+  assert.equal(isValidDisplayName('___'), false, 'لازم حرف أو رقم');
+  assert.equal(isReservedDisplayName('  Dr_Code '), true);
+  assert.equal(isReservedDisplayName('أَدْمِن'), true);
+  assert.equal(isReservedDisplayName('نور'), false);
 });

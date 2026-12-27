@@ -380,7 +380,7 @@ export default function VideoPlayer({
           <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
             {!isLoading && (
               <div className="h-20 w-20 rounded-full bg-fire-500 flex items-center justify-center hover:scale-110 transition-transform shadow-lg touch-target">
-                <svg className="h-10 w-10 text-white ml-1" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+                <svg className="h-10 w-10 text-white ms-1" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
               </div>
             )}
           </div>

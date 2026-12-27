@@ -18,6 +18,7 @@ import {
   FREE_ABILITY,
   TIERS,
   LOCAL_QUESTIONS,
+  PLATFORM_URL,
 } from './game/config.js';
 import { drawPortrait } from './game/render.js';
 import { preloadPortraits } from './game/assets.js';
@@ -59,6 +60,7 @@ let menuVisible = false;
 let menuRaf = 0;
 let bgRaf = 0;
 let onlineBusy = false;
+let session = null;
 
 const ONLINE_PREF_KEY = 'drc_online_pref';
 
@@ -94,6 +96,7 @@ async function onlineRegister(username, pin, grade) {
   try {
     res = await fetch('/api/register', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username, pin, grade }),
     });
@@ -103,6 +106,191 @@ async function onlineRegister(username, pin, grade) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) return { ok: false, error: data.error || 'server', until: data.until };
   return data;
+}
+
+/* ============ الحساب: بوابة المنصة + جلسة الكوكي ============ */
+const GRADE_LABELS = {
+  10: 'الصف الأول الثانوي',
+  11: 'الصف الثاني الثانوي',
+  12: 'الصف الثالث الثانوي',
+};
+
+function setMenuError(text) {
+  const err = $('menu-error');
+  if (err) err.textContent = text || '';
+}
+
+/** الاتصال بالحساب عبر كوكي الجلسة (HttpOnly) — يرجع التوكن والبروفايل. */
+async function fetchMe() {
+  let controller = null;
+  let timer = 0;
+  try {
+    if (typeof AbortController !== 'undefined') {
+      controller = new AbortController();
+      timer = setTimeout(() => {
+        try { controller.abort(); } catch { /* ignore */ }
+      }, 8000);
+    }
+    const res = await fetch('/api/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+      signal: controller ? controller.signal : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error || (res.status === 401 ? 'unauthorized' : 'server'),
+      };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: 'network' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** الاسم المعروض في اللعبة: من المنصة إن كان صالحًا (عربي/إنجليزي 2–16)، وإلا اسم افتراضي. */
+function platformDisplayName(raw) {
+  const s = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 16);
+  if (s.length >= 2 && /^[A-Za-z0-9_\u0600-\u06FF ]{2,16}$/.test(s)) return s;
+  return 'طالب_كود';
+}
+
+function displayNameFromProfile(p) {
+  return platformDisplayName(p && (p.displayName ?? p.display_name ?? p.username));
+}
+
+/**
+ * يطبّق بيانات الحساب القادمة من السيرفر على الملف المحلي.
+ * نحدّث الاسم والصف فقط عن قصد: الكوينز/الخبرة المحلية لا تُمسح من بيانات السيرفر.
+ */
+function applyServerProfile(p, fallbackName) {
+  if (!p) {
+    if (fallbackName) profile.name = platformDisplayName(fallbackName);
+    persistLocal();
+    return;
+  }
+  profile.name = platformDisplayName(p.displayName ?? fallbackName ?? p.username);
+  if ([10, 11, 12].includes(Number(p.grade))) profile.grade = Number(p.grade);
+  persistLocal();
+}
+
+function renderGate() {
+  const gate = $('platform-gate');
+  const legacy = $('legacy-login');
+  if (!gate) return;
+  const p = session && session.profile ? session.profile : null;
+  const signedIn = !!(session && session.token && p);
+
+  const box = $('gate-session');
+  if (box) box.classList.toggle('hidden', !signedIn);
+  if (signedIn) {
+    const nameEl = $('gate-name');
+    if (nameEl) nameEl.textContent = displayNameFromProfile(p);
+    const metaEl = $('gate-meta');
+    if (metaEl) {
+      const grade = GRADE_LABELS[Number(p.grade)] || 'طالب';
+      metaEl.textContent = `${grade} · ${p.platform ? 'حساب المنصة' : 'حساب محلي'}`;
+    }
+  }
+
+  const hint = $('gate-hint');
+  if (hint) hint.classList.toggle('hidden', signedIn);
+  const resume = $('menu-resume');
+  if (resume) resume.classList.toggle('hidden', !signedIn);
+  const logout = $('menu-logout');
+  if (logout) logout.classList.toggle('hidden', !signedIn);
+
+  const login = $('menu-platform-login');
+  if (login) {
+    login.textContent = signedIn ? '🔐 الدخول من المنصة بحساب آخر' : '🔐 تسجيل الدخول من المنصة';
+    login.className = signedIn ? 'ghost wide gate-link' : 'primary wide big gate-link';
+  }
+  const toggle = $('menu-legacy-toggle');
+  if (toggle) {
+    toggle.textContent = signedIn
+      ? 'حساب قديم؟ الدخول بالاسم والـ PIN'
+      : 'لديك حساب قديم؟ الدخول بالاسم والـ PIN';
+  }
+  if (legacy) legacy.classList.add('hidden');
+  gate.classList.remove('hidden');
+}
+
+function showLegacyLogin(show) {
+  const gate = $('platform-gate');
+  const legacy = $('legacy-login');
+  if (!gate || !legacy) return;
+  gate.classList.toggle('hidden', show);
+  legacy.classList.toggle('hidden', !show);
+  setMenuError('');
+  if (show) $('menu-name')?.focus();
+}
+
+function setSessionFromMe(data) {
+  session = { token: data.token, profile: data.profile || null };
+  if (data.profile) applyServerProfile(data.profile);
+  renderGate();
+}
+
+/** استرجاع الجلسة المحفوظة في كوكي HttpOnly (بعد تحديث الصفحة أو إعادة فتحها). */
+async function restoreSession() {
+  const data = await fetchMe();
+  if (!data.ok) {
+    session = null;
+    if (data.error === 'banned') setMenuError('الحساب موقوف — راجع المعلّم.');
+    else if (data.error === 'network') setMenuError('تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت.');
+    renderGate();
+    return false;
+  }
+  setSessionFromMe(data);
+  return true;
+}
+
+async function resumeSession() {
+  const btn = $('menu-resume');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ جاري التحقق من الجلسة...';
+  }
+  const data = await fetchMe();
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '▶️ متابعة اللعب';
+  }
+  if (!data.ok) {
+    if (data.error === 'banned') {
+      setMenuError('الحساب موقوف — راجع المعلّم.');
+    } else if (data.error === 'unauthorized') {
+      session = null;
+      renderGate();
+      setMenuError('الجلسة انتهت — سجّل الدخول من المنصة واضغط «العب» تاني.');
+    } else {
+      setMenuError('تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.');
+    }
+    return;
+  }
+  setSessionFromMe(data);
+  setMenuError('');
+  audio.ui();
+  startGame({
+    token: data.token,
+    room: 'main',
+    platform: !!(data.profile && data.profile.platform),
+  });
+}
+
+async function logoutSession() {
+  try {
+    await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch { /* ignore */ }
+  session = null;
+  setMenuError('');
+  renderGate();
+  setMenuError('تم تسجيل الخروج من الجهاز.');
+  audio.ui();
 }
 
 /* ============ دخول تلقائي من المنصة (تذكرة ?pt=) ============ */
@@ -126,6 +314,7 @@ async function platformLogin(ticket) {
   try {
     res = await fetch('/api/auth/platform', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ticket }),
     });
@@ -137,34 +326,36 @@ async function platformLogin(ticket) {
   return data;
 }
 
-/** الاسم المعروض في اللعبة: من المنصة إن كان صالحًا (عربي/إنجليزي 2–16)، وإلا اسم افتراضي. */
-function platformDisplayName(raw) {
-  const s = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 16);
-  if (s.length >= 2 && /^[A-Za-z0-9_\u0600-\u06FF ]{2,16}$/.test(s)) return s;
-  return 'طالب_كود';
-}
-
 /** دخول مباشر بتذكرة المنصة — يرجع true لو بدأت اللعبة أونلاين. */
 async function enterWithPlatformTicket(ticket) {
   const res = await platformLogin(ticket);
   if (!res.ok) {
-    const err = $('menu-error');
-    if (err) {
-      err.textContent =
-        res.error === 'ticket_invalid'
-          ? 'انتهت صلاحية الدخول من المنصة — ارجع للموقع واضغط «العب» تاني، أو سجّل الدخول هنا بالاسم والـ PIN.'
-          : res.error === 'network'
-            ? 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.'
-            : 'تعذّر الدخول من حساب المنصة — جرّب تاني أو سجّل بالاسم والـ PIN.';
-    }
+    setMenuError(
+      res.error === 'ticket_invalid'
+        ? 'انتهت صلاحية الدخول من المنصة — ارجع للموقع واضغط «العب» تاني، أو سجّل الدخول هنا بالاسم والـ PIN.'
+        : res.error === 'network'
+          ? 'تعذّر الاتصال بالسيرفر — اتأكد من الإنترنت وجرّب تاني.'
+          : res.error === 'banned'
+            ? 'الحساب موقوف — راجع المعلّم.'
+            : 'تعذّر الدخول من حساب المنصة — جرّب تاني أو سجّل بالاسم والـ PIN.',
+    );
     return false;
   }
-  const displayName = platformDisplayName(res.displayName);
-  profile.name = displayName;
-  if ([10, 11, 12].includes(Number(res.grade))) profile.grade = Number(res.grade);
-  persistLocal();
+  session = {
+    token: res.token,
+    profile: res.profile || {
+      displayName: res.displayName,
+      grade: res.grade,
+      platform: true,
+    },
+  };
+  applyServerProfile(res.profile, res.displayName);
+  if (!res.profile && [10, 11, 12].includes(Number(res.grade))) {
+    profile.grade = Number(res.grade);
+    persistLocal();
+  }
   audio.ui();
-  startGame({ token: res.token, room: 'main', username: displayName, platform: true });
+  startGame({ token: res.token, room: 'main', username: profile.name, platform: true });
   return true;
 }
 
@@ -448,6 +639,7 @@ function showMenu() {
   $('menu').classList.remove('hidden');
   $('game').classList.add('hidden');
   updateMenuText();
+  renderGate();
   buildMenuCustom();
   startPortraitLoop();
   startMenuBackground();
@@ -492,11 +684,17 @@ async function enterWorld() {
       return;
     }
     err.textContent = '';
-    profile.name = name;
-    profile.grade = grade;
-    persistLocal();
+    session = {
+      token: res.token,
+      profile: res.profile || { displayName: name, grade, platform: false },
+    };
+    applyServerProfile(res.profile, name);
+    if (!res.profile) {
+      profile.grade = grade;
+      persistLocal();
+    }
     audio.ui();
-    startGame({ token: res.token, room: 'main', username: name, created: !!res.created });
+    startGame({ token: res.token, room: 'main', username: profile.name, created: !!res.created });
     return;
   }
 
@@ -515,6 +713,7 @@ async function enterWorld() {
     return;
   }
   err.textContent = '';
+  session = null;
   profile.name = name;
   profile.grade = grade;
   persistLocal();
@@ -523,6 +722,7 @@ async function enterWorld() {
 
 function quickPlay() {
   const names = ['طالب_كود', 'مستكشف', 'مبرمج_صغير', 'نور', 'آدم', 'سلمى', 'يوسف', 'مريم'];
+  session = null;
   profile.name = names[randInt(0, names.length - 1)] + randInt(1, 99);
   const outfits = profile.unlockedOutfits.length ? profile.unlockedOutfits : [...FREE_OUTFITS];
   profile.avatar = {
@@ -556,12 +756,19 @@ function startGame(netCfg = null) {
     onLeave: (snap) => {
       profile = { ...profile, ...snap };
       persistLocal();
+      // الجلسة تفضل محفوظة: الرجوع للقائمة يعرض «متابعة اللعب» بدل تسجيل الدخول من جديد.
+      if (session) {
+        session.profile = { ...(session.profile || {}), displayName: profile.name, grade: profile.grade };
+      }
       game = null;
       $('game').classList.add('hidden');
       showMenu();
     },
     onProfile: (snap) => {
       profile = { ...profile, ...snap };
+      if (session) {
+        session.profile = { ...(session.profile || {}), displayName: profile.name, grade: profile.grade };
+      }
     },
   });
   game.start();
@@ -578,6 +785,17 @@ function init() {
   $('menu-grade').value = String(profile.grade || 11);
   updateMenuText();
   buildMenuCustom();
+
+  const platformLink = $('menu-platform-login');
+  if (platformLink) platformLink.href = `${PLATFORM_URL}/login`;
+
+  // استرجاع الجلسة المحفوظة يبدأ بالتوازي مع شاشة التحميل (إلا لو داخل بتذكرة جديدة).
+  const restorePromise = platformTicket ? Promise.resolve(false) : restoreSession();
+
+  $('menu-resume')?.addEventListener('click', () => { resumeSession(); });
+  $('menu-logout')?.addEventListener('click', () => { logoutSession(); });
+  $('menu-legacy-toggle')?.addEventListener('click', () => { showLegacyLogin(true); audio.ui(); });
+  $('menu-legacy-back')?.addEventListener('click', () => { showLegacyLogin(false); audio.ui(); });
 
   const muteBtn = $('menu-audio');
   const syncMute = () => {
@@ -635,8 +853,13 @@ function init() {
       if (bootText) bootText.textContent = 'جاهز!';
       setTimeout(async () => {
         $('boot')?.classList.add('out');
-        // دخول من المنصة (زر «العب»): نجرب التذكرة الأول؛ لو فشلت نعرض القائمة العادية بالرسالة.
-        if (platformTicket && (await enterWithPlatformTicket(platformTicket))) return;
+        // دخول من المنصة (زر «العب»): التذكرة أولًا؛ لو فشلت نستعيد الجلسة المحفوظة ثم نعرض البوابة.
+        if (platformTicket) {
+          if (await enterWithPlatformTicket(platformTicket)) return;
+          await restoreSession();
+        } else {
+          await restorePromise;
+        }
         showMenu();
       }, 280);
     }

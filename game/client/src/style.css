@@ -856,16 +856,17 @@ button {
   from { opacity: 0; transform: translateX(-8px); }
 }
 
-/* أزرار جانبية */
+/* أزرار جانبية — جير الإعدادات في منتصف الحافة (يسار في RTL) */
 .side-actions {
   position: absolute;
-  inset-inline-end: 14px;
+  inset-inline-end: 10px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  align-items: center;
   pointer-events: auto;
+  z-index: 45;
 }
 .fab {
   width: 42px;
@@ -947,14 +948,14 @@ button {
 /* التحكم */
 .controls {
   position: absolute;
-  bottom: 14px;
-  left: 18px;
-  right: 18px;
+  inset: auto 0 0 0;
+  padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px));
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
   direction: ltr;
+  z-index: 40;
 }
 .move-side,
 .action-side {
@@ -964,7 +965,41 @@ button {
   pointer-events: auto;
 }
 .action-side {
-  flex-direction: row-reverse;
+  position: relative;
+  width: 260px;
+  height: 230px;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.action-side .round { pointer-events: auto; }
+/* زر الإطلاق (زر رئيسي - أبرز زر) */
+.action-side .round.fire {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+}
+/* باقي الأزرار قوس دائري حول زر الإطلاق */
+.action-side .round.sprint {
+  position: absolute;
+  right: 18px;
+  bottom: 112px;
+}
+.action-side .round.interact {
+  position: absolute;
+  right: 118px;
+  bottom: 16px;
+}
+.action-side .round.ability:not(.dash) {
+  position: absolute;
+  right: 112px;
+  bottom: 102px;
+}
+.action-side .round.ability.dash {
+  position: absolute;
+  right: 58px;
+  bottom: 156px;
 }
 .joystick {
   width: 124px;
@@ -1026,13 +1061,18 @@ button {
   border-color: rgba(34, 211, 238, 0.35);
 }
 .round.sprint {
-  width: 50px;
-  height: 50px;
-  font-size: 19px;
+  width: 54px;
+  height: 54px;
+  font-size: 20px;
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(20, 18, 8, 0.82);
 }
 .round.sprint.on {
-  background: rgba(34, 211, 238, 0.2);
-  border-color: var(--cyan);
+  background: rgba(251, 191, 36, 0.2);
+  border-color: #fbbf24;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.28);
+  color: #fde68a;
 }
 /* أزرار القدرات */
 .round.ability {
@@ -1961,10 +2001,6 @@ button {
   #minimap { width: 108px; height: 72px; }
   .minimap-label { display: none; }
   .killfeed { top: 132px; max-width: 210px; }
-  .side-actions {
-    top: 40%;
-    gap: 5px;
-  }
   .fab {
     width: 34px;
     height: 34px;
@@ -2015,7 +2051,6 @@ button {
   .topbar { top: 6px; }
   .minimap-wrap { top: 56px; }
   .killfeed { top: 176px; }
-  .side-actions { top: 46%; }
   .weapons { bottom: 92px; }
   .controls { bottom: 8px; }
   .interact-hint { bottom: 150px; }
@@ -2138,19 +2173,56 @@ button {
   75%, 100% { inset-inline-start: 130%; }
 }
 
-/* الشريط العلوي: زجاج أنيق */
+/* لوحة الإحصائيات */
 .stat {
   transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .stat:hover {
   transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-.stat.lp:hover { box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.35), 0 6px 18px rgba(34, 211, 238, 0.18); }
-.stat.kp:hover { box-shadow: 0 0 0 1px rgba(252, 165, 165, 0.35), 0 6px 18px rgba(239, 68, 68, 0.2); }
-.stat.bank:hover { box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.35), 0 6px 18px rgba(45, 212, 191, 0.18); }
-.stat.coins:hover { box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 6px 18px rgba(251, 191, 36, 0.18); }
+.stat.lp:hover { box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.35); }
+.stat.kp:hover { box-shadow: 0 0 0 1px rgba(252, 165, 165, 0.35); }
+.stat.bank:hover { box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.35); }
+.stat.coins:hover { box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35); }
 
+.stat-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  filter: none;
+  background: rgba(255, 255, 255, 0.05);
+  flex-shrink: 0;
+}
+.stat.lp .stat-ico { background: rgba(125, 211, 252, 0.12); }
+.stat.kp .stat-ico { background: rgba(252, 165, 165, 0.12); }
+.stat.bank .stat-ico { background: rgba(94, 234, 212, 0.11); }
+.stat.coins .stat-ico { background: rgba(251, 191, 36, 0.12); }
+
+.stat b {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f4f7ff;
+  line-height: 1;
+  white-space: nowrap;
+}
+.stat em {
+  font-size: 9px;
+  font-weight: 800;
+  color: #8ea0bd;
+  letter-spacing: 0.5px;
+  order: 3;
+  white-space: nowrap;
+}
 /* شارة المنطقة: خط علوي متدرّج متحرك */
 .zone-cluster {
   position: relative;
@@ -2900,10 +2972,6 @@ select:focus-visible {
 }
 
 /* أزرار جانبية */
-.side-actions {
-  inset-inline-end: 12px;
-  gap: 6px;
-}
 .fab {
   width: 37px;
   height: 37px;
@@ -3006,6 +3074,57 @@ select:focus-visible {
   border-color: rgba(255, 255, 255, 0.22);
   box-shadow: 0 8px 22px rgba(229, 72, 77, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
+/* زر الإطلاق مقفول ببوابة PvP: شكل باهت + علامة قفل صغيرة */
+.round.fire.pvp-locked {
+  filter: saturate(0.3) brightness(0.78);
+}
+.round.fire.pvp-locked::after {
+  content: '🔒';
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  font-size: 13px;
+  line-height: 1;
+  filter: none;
+}
+
+/* شارة بوابة PvP — فوق الجويستيك على الشمال (أونلاين فقط) */
+.pvp-chip {
+  position: absolute;
+  left: 10px;
+  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  z-index: 41;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(9, 16, 30, 0.86);
+  border: 1px solid rgba(246, 196, 83, 0.42);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fde9b8;
+  pointer-events: none;
+  white-space: nowrap;
+  direction: rtl;
+}
+.pvp-chip.hidden { display: none; }
+.pvp-chip b {
+  font-size: 11px;
+  color: #fbbf24;
+  font-variant-numeric: tabular-nums;
+}
+.pvp-chip .pvp-lock { font-size: 11px; line-height: 1; }
+@media (max-height: 420px) and (orientation: landscape) {
+  /* الجويستيك الصغير 84px وقاعد على 20px من تحت → نرفع الشارة فوقه بفرجة 6px (20+84+6=110) */
+  .pvp-chip {
+    bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+}
 .round.interact {
   width: 50px;
   height: 50px;
@@ -3015,14 +3134,18 @@ select:focus-visible {
   border-color: rgba(79, 209, 224, 0.35);
 }
 .round.sprint {
-  width: 46px;
-  height: 46px;
-  font-size: 17px;
+  width: 54px;
+  height: 54px;
+  font-size: 20px;
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(20, 18, 8, 0.82);
 }
 .round.sprint.on {
-  background: rgba(79, 209, 224, 0.16);
-  border-color: rgba(79, 209, 224, 0.7);
-  color: #bae6fd;
+  background: rgba(251, 191, 36, 0.2);
+  border-color: #fbbf24;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.28);
+  color: #fde68a;
 }
 .round.ability {
   width: 50px;
@@ -3571,11 +3694,6 @@ select:focus-visible {
   .minimap-label { display: none; }
   .killfeed { top: 124px; inset-inline-start: 8px; max-width: 190px; }
   .feed-row { font-size: 9.5px; padding: 3px 7px; }
-  .side-actions {
-    inset-inline-end: 8px;
-    top: 42%;
-    gap: 5px;
-  }
   .fab {
     width: 32px;
     height: 32px;
@@ -3598,14 +3716,19 @@ select:focus-visible {
   .joystick { width: 90px; height: 90px; }
   .joystick i { width: 40px; height: 40px; }
   .move-side { gap: 8px; }
-  .action-side { gap: 7px; }
+  .action-side { gap: 7px; width: 200px; height: 180px; }
   .round { width: 50px; height: 50px; font-size: 17px; }
-  .round.fire { width: 64px; height: 64px; font-size: 22px; }
+  .round.fire { width: 68px; height: 68px; font-size: 24px; }
   .round.interact { width: 44px; height: 44px; font-size: 13px; }
-  .round.sprint { width: 40px; height: 40px; font-size: 15px; }
+  .round.sprint { width: 46px; height: 46px; font-size: 18px; }
   .round.ability { width: 44px; height: 44px; font-size: 16px; }
   .round.ability.dash { font-size: 17px; }
   .round.ability .cd { font-size: 11px; }
+  .action-side .round.fire { right: 6px; bottom: 6px; }
+  .action-side .round.sprint { right: 12px; bottom: 88px; }
+  .action-side .round.interact { right: 94px; bottom: 10px; }
+  .action-side .round.ability:not(.dash) { right: 86px; bottom: 80px; }
+  .action-side .round.ability.dash { right: 44px; bottom: 122px; }
   .interact-hint { bottom: 136px; font-size: 10.5px; padding: 5px 12px; }
   .toast { top: 56px; font-size: 11px; padding: 7px 13px; }
   .quiz-options { grid-template-columns: 1fr; }
@@ -3638,7 +3761,6 @@ select:focus-visible {
   .topbar { top: 6px; }
   .minimap-wrap { top: 50px; }
   .killfeed { top: 170px; }
-  .side-actions { top: 48%; }
   .weapons { bottom: 78px; }
   .controls { bottom: 6px; }
   .interact-hint { bottom: 122px; }
@@ -3650,6 +3772,13 @@ select:focus-visible {
   .round.interact { width: 40px; height: 40px; }
   .round.sprint { width: 36px; height: 36px; }
   .stat { min-height: 30px; }
+
+  .action-side { width: 185px; height: 170px; }
+  .action-side .round.fire { right: 6px; bottom: 6px; }
+  .action-side .round.sprint { right: 10px; bottom: 82px; }
+  .action-side .round.interact { right: 86px; bottom: 8px; }
+  .action-side .round.ability:not(.dash) { right: 80px; bottom: 74px; }
+  .action-side .round.ability.dash { right: 40px; bottom: 116px; }
 }
 
 @media (max-width: 720px) and (max-height: 640px) and (orientation: landscape) {
@@ -3659,4 +3788,272 @@ select:focus-visible {
   .weapons { bottom: 76px; }
   .minimap-wrap { top: 46px; }
   .killfeed { top: 118px; }
+}
+
+
+/* Side actions: ضلع الإعدادات المطوي.
+   الجير لوحده في منتصف الحافة، والتراي بتاع الأزرار (5×2) popover جنبه
+   فمش بيغطي الشريط العلوي ولا الجويستيك ولا أزرار القتال على أي شاشة أفقية. */
+.side-actions .menu-toggle {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  border: 1px solid rgba(79, 209, 224, 0.35);
+  background: var(--glass);
+  color: #cfe8ff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  display: grid;
+  place-items: center;
+}
+.side-actions.open .menu-toggle {
+  border-color: rgba(79, 209, 224, 0.85);
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 0 0 2px rgba(79, 209, 224, 0.16), 0 6px 18px rgba(0, 0, 0, 0.32);
+  transform: none;
+}
+.side-actions-menu {
+  display: none;
+  position: absolute;
+  top: 50%;
+  inset-inline-end: calc(100% + 10px);
+  transform: translateY(-50%);
+  grid-template-columns: repeat(5, 42px);
+  gap: 8px;
+  padding: 9px;
+  border-radius: 16px;
+  background: rgba(7, 12, 24, 0.9);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45), var(--glass-highlight);
+  backdrop-filter: blur(14px);
+}
+.side-actions.open .side-actions-menu {
+  display: grid;
+  animation: sideTrayIn 0.16s ease-out;
+}
+@keyframes sideTrayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.side-actions-menu .fab {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  font-size: 16px;
+  background: rgba(12, 22, 40, 0.85);
+}
+@media (max-width: 720px) {
+  .side-actions { inset-inline-end: 8px; }
+  .side-actions .menu-toggle { width: 40px; height: 40px; border-radius: 12px; }
+  .side-actions-menu {
+    inset-inline-end: calc(100% + 8px);
+    grid-template-columns: repeat(5, 38px);
+    gap: 6px;
+    padding: 8px;
+    border-radius: 14px;
+  }
+  .side-actions-menu .fab { width: 38px; height: 38px; border-radius: 11px; font-size: 15px; }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  .side-actions-menu {
+    grid-template-columns: repeat(5, 36px);
+    gap: 5px;
+    padding: 7px;
+  }
+  .side-actions-menu .fab { width: 36px; height: 36px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-actions.open .side-actions-menu { animation: none; }
+}
+
+/* ===== بوابة الدخول بحساب المنصة + تغيير الاسم ===== */
+.platform-gate,
+.legacy-login {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.platform-gate > p,
+.legacy-login > p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: #8596b3;
+}
+.gate-session {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.1), rgba(139, 92, 246, 0.08));
+  border: 1px solid rgba(79, 209, 224, 0.24);
+  text-align: right;
+}
+.gate-avatar {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  background: rgba(4, 9, 19, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.gate-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gate-info b {
+  font-size: 14px;
+  color: #eaf3ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gate-info span {
+  font-size: 10.5px;
+  color: #8ea0bd;
+}
+a.gate-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-decoration: none;
+  text-align: center;
+  line-height: 1.4;
+}
+a.gate-link.ghost {
+  box-shadow: none;
+}
+.gate-hint {
+  margin: 0 !important;
+}
+.legacy-login {
+  padding-top: 2px;
+}
+.rename-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rename-wrap > p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+.rename-msg {
+  min-height: 18px;
+  color: #fca5a5;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rename-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* ---------- محفظة تحويل الكوينز إلى نقاط ---------- */
+.wallet-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wallet-head {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wallet-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+.wallet-stat span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.wallet-stat b {
+  font-size: 16px;
+  color: var(--gold);
+  white-space: nowrap;
+}
+.wallet-wrap > p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+.wallet-msg {
+  min-height: 18px;
+  color: #fca5a5;
+  font-size: 12px;
+  font-weight: 600;
+}
+.wallet-msg.ok {
+  color: #6ee7b7;
+}
+.wallet-history {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wallet-history-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--txt);
+}
+.wallet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--line);
+}
+.wallet-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wallet-row b {
+  font-size: 12.5px;
+  color: var(--txt);
+}
+.wallet-row span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.wallet-row.in {
+  border-color: rgba(251, 191, 36, 0.32);
+}
+.wallet-row.out {
+  border-color: rgba(34, 211, 238, 0.32);
+}
+.wallet-row-amt {
+  text-align: end;
+  flex-shrink: 0;
+}
+.wallet-row.in .wallet-row-amt b {
+  color: var(--gold);
+}
+.wallet-row.out .wallet-row-amt b {
+  color: var(--cyan);
 }

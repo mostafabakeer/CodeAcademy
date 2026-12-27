@@ -114,6 +114,24 @@ import { GRADES, isContentGrade, gradeAllowed, contentVisible } from '../_shared
 } from '../_shared/db.ts';
 import { ipOf, loginBlocked, recordLoginFailure, recordIpFailure, clearLoginFailures, registerAllowed, recordRegister, genericRateLimit } from '../_shared/rateLimit.ts';
 import { validateExamQuestions } from '../_shared/examImport.ts';
+import {
+  GC_PER_POINT,
+  MAX_POINTS_PER_TRANSFER,
+  awardExamPoints,
+  completePointsConvert,
+  creditGameCoins,
+  creditPointsInbound,
+  debitPointsConvert,
+  getWalletSummary,
+  pointsBridgeSecret,
+  refundPointsConvert,
+} from '../_shared/points.ts';
+import {
+  buildTransferId,
+  isValidTransferId,
+  parsePoints,
+  verifyPointsRequest,
+} from '../_shared/pointsCore.ts';
 
 const CODE_LANGUAGES = ['javascript', 'python', 'html', 'css'];
 const TOP_GRADES = ['bac1', 'bac2', 'cs'];
@@ -281,6 +299,200 @@ app.get('/health', async (c) => {
 app.get('/version', (c) =>
   c.json({ apiVersion: API_VERSION, minClientVersion: MIN_CLIENT_VERSION }, 200, { 'Cache-Control': 'public, max-age=3600' }),
 );
+
+/* =================== محفظة النقاط وجسر اللعبة =================== */
+// النقاط تُكسب من الامتحانات فقط (حتى 10 نقاط لكل امتحان)، والتحويل بين
+// نقاط المنصة وكوينز اللعبة مفتوح بلا حد يومي: 1 نقطة = 10 كوينز.
+
+const WALLET_RATE = { pointsToGc: GC_PER_POINT, gcToPoints: GC_PER_POINT };
+
+const WALLET_RPC_ERRORS: Record<string, { status: number; error: string; code: string }> = {
+  insufficient_points: { status: 400, error: 'رصيد النقاط غير كافٍ', code: 'insufficient_points' },
+  blocked: { status: 403, error: 'تم حظر حسابك من قبل إدارة الموقع', code: 'blocked' },
+  user_not_found: { status: 404, error: 'الحساب غير موجود', code: 'user_not_found' },
+  invalid_points: { status: 400, error: `عدد النقاط لازم يكون رقم صحيح من 1 إلى ${MAX_POINTS_PER_TRANSFER}`, code: 'invalid_points' },
+  invalid_transfer: { status: 400, error: 'مفتاح العملية غير صحيح', code: 'invalid_transfer' },
+  transfer_conflict: { status: 409, error: 'مفتاح العملية مستخدم لعملية مختلفة', code: 'transfer_conflict' },
+  transfer_closed: { status: 409, error: 'انتهت صلاحية هذه العملية، جرّب تحويل جديد', code: 'transfer_closed' },
+};
+
+app.get('/wallet', requireAuth, async (c) => {
+  const user = getUser(c);
+  const summary = await getWalletSummary(user.id);
+  return c.json({ ok: true, ...summary, rate: WALLET_RATE });
+});
+
+app.post('/wallet/convert', requireAuth, async (c) => {
+  const user = getUser(c);
+  const body = await c.req.json().catch(() => ({}));
+  if (!isRecord(body)) return c.json({ ok: false, error: 'بيانات غير صحيحة', code: 'bad_request' }, 400);
+
+  const points = parsePoints(body.points);
+  if (points === null) {
+    return c.json(
+      { ok: false, error: `عدد النقاط لازم يكون رقم صحيح من 1 إلى ${MAX_POINTS_PER_TRANSFER}`, code: 'invalid_points' },
+      400,
+    );
+  }
+  const transferId = buildTransferId('p', body.idempotencyKey);
+  if (!transferId) {
+    return c.json({ ok: false, error: 'مفتاح العملية غير صحيح', code: 'invalid_transfer' }, 400);
+  }
+  const gc = points * GC_PER_POINT;
+
+  // Step 1: debit points atomically (idempotent by transferId).
+  let debit: Awaited<ReturnType<typeof debitPointsConvert>>;
+  try {
+    debit = await debitPointsConvert(user.id, transferId, points);
+  } catch (err) {
+    console.error('[wallet] debitPointsConvert failed:', (err as Error).message);
+    return c.json({ ok: false, error: 'تعذّر تنفيذ التحويل الآن، حاول بعد قليل', code: 'server' }, 500);
+  }
+  if (!debit.ok) {
+    const code = String(debit.error || 'server');
+    const mapped = WALLET_RPC_ERRORS[code] || { status: 500, error: 'تعذّر تنفيذ التحويل الآن، حاول بعد قليل', code };
+    return c.json({ ok: false, error: mapped.error, code: mapped.code, balance: debit.balance ?? null }, mapped.status);
+  }
+  const debitBalance = Number(debit.balance) || 0;
+
+  // Replay of a transfer that was already completed on an earlier attempt.
+  if (debit.replay === true && debit.pending === false) {
+    return c.json({ ok: true, replay: true, points, gc, balance: debitBalance });
+  }
+
+  // Step 2: credit GC in the game worker (idempotent by transferId).
+  const credit = await creditGameCoins(user, transferId, points);
+  if (credit.ok) {
+    let balance = debitBalance;
+    try {
+      const done = await completePointsConvert(transferId);
+      if (done.ok && done.balance != null) balance = Number(done.balance) || 0;
+      else if (!done.ok) console.error('[wallet] completePointsConvert failed:', done.error);
+    } catch (err) {
+      // The transfer stays pending; retrying the same key replays the idempotent game credit.
+      console.error('[wallet] completePointsConvert threw:', (err as Error).message);
+    }
+    return c.json({
+      ok: true,
+      replay: false,
+      points,
+      gc,
+      balance,
+      game: {
+        profileId: credit.profileId ?? null,
+        coins: credit.coins ?? null,
+        created: !!credit.created,
+        replay: !!credit.replay,
+      },
+    });
+  }
+
+  // A 4xx answer (or an explicitly unconfigured bridge) means the game
+  // definitely did not credit the coins → refunding the points is safe.
+  // Network errors / timeouts / 5xx are ambiguous: the game may have credited
+  // already, so leave the transfer pending; retrying with the same idempotency
+  // key replays the idempotent credit and completes it (no double value).
+  const definitive = credit.error === 'bridge_not_configured'
+    || credit.error === 'game_not_configured'
+    || credit.error === 'banned'
+    || credit.error === 'blocked'
+    || (credit.status >= 400 && credit.status < 500);
+  if (!definitive) {
+    console.error('[wallet] game credit ambiguous, transfer left pending:', transferId, credit.error, credit.status);
+    return c.json({
+      ok: false,
+      error: 'تعذّر الاتصال باللعبة والنقاط لسه محجوزة — اضغط تحويل تاني لنفس العدد عشان نكمّل العملية',
+      code: 'game_unreachable',
+      refunded: false,
+      pending: true,
+      balance: debitBalance,
+    }, 502);
+  }
+
+  // Step 3: the game definitively refused → refund the points.
+  let refunded = false;
+  let balance = debitBalance;
+  try {
+    const refund = await refundPointsConvert(transferId);
+    if (refund.ok) {
+      refunded = true;
+      if (refund.balance != null) balance = Number(refund.balance) || 0;
+    } else {
+      console.error('[wallet] refundPointsConvert failed:', refund.error);
+    }
+  } catch (err) {
+    console.error('[wallet] refundPointsConvert threw:', (err as Error).message);
+  }
+
+  const blockedByGame = credit.error === 'banned' || credit.error === 'blocked';
+  if (blockedByGame) {
+    return c.json({
+      ok: false,
+      error: 'حسابك في اللعبة محظور، فتم إرجاع نقاطك',
+      code: 'game_banned',
+      refunded,
+      balance,
+    }, 403);
+  }
+  return c.json({
+    ok: false,
+    error: refunded
+      ? 'تعذّر الاتصال باللعبة، فتم إرجاع نقاطك'
+      : 'تعذّر الاتصال باللعبة وحصلت مشكلة في إرجاع النقاط — جرّب تاني',
+    code: 'game_unreachable',
+    refunded,
+    pending: !refunded,
+    balance,
+  }, 502);
+});
+
+// Worker-to-worker endpoint: the game worker calls this (HMAC-signed) after
+// debiting GC to credit the student's platform points. Idempotent.
+app.post('/internal/points/credit', async (c) => {
+  const secret = pointsBridgeSecret();
+  if (!secret) return c.json({ ok: false, error: 'bridge_not_configured' }, 503);
+
+  const rawBody = await c.req.text();
+  const okSig = await verifyPointsRequest(
+    secret,
+    rawBody,
+    c.req.header('x-points-ts'),
+    c.req.header('x-points-sig'),
+  );
+  if (!okSig) return c.json({ ok: false, error: 'bad_signature' }, 401);
+
+  let body: unknown;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return c.json({ ok: false, error: 'bad_request' }, 400);
+  }
+  if (!isRecord(body)) return c.json({ ok: false, error: 'bad_request' }, 400);
+
+  const uidRaw = typeof body.uid === 'number' ? String(body.uid) : typeof body.uid === 'string' ? body.uid.trim() : '';
+  const uid = /^\d{1,18}$/.test(uidRaw) ? Number(uidRaw) : NaN;
+  const points = parsePoints(body.points);
+  const gc = typeof body.gc === 'number' ? body.gc : Number(body.gc);
+  if (!isValidTransferId(body.transferId) || !Number.isSafeInteger(uid) || uid <= 0) {
+    return c.json({ ok: false, error: 'bad_request' }, 400);
+  }
+  if (points === null) return c.json({ ok: false, error: 'invalid_points' }, 400);
+  if (!Number.isInteger(gc) || gc !== points * GC_PER_POINT) {
+    return c.json({ ok: false, error: 'invalid_gc' }, 400);
+  }
+
+  const res = await creditPointsInbound(body.transferId, uid, points, gc);
+  if (!res.ok) {
+    const err = String(res.error || 'server');
+    const status = err === 'blocked' ? 403
+      : err === 'user_not_found' ? 404
+      : err === 'transfer_conflict' ? 409
+      : err.startsWith('invalid_') ? 400
+      : 500;
+    return c.json({ ok: false, error: err }, status);
+  }
+  return c.json({ ok: true, replay: !!res.replay, balance: Number(res.balance) || 0 });
+});
 
 /* =================== المصادقة =================== */
 
@@ -669,6 +881,9 @@ async function finalizeEssaySubmission(
       // حتى لو فشل النشر، نعيد النتيجة المحسوبة
     }
 
+    // نقاط المحفظة: تُمنح مرة واحدة لكل امتحان (إعادة الاعتماد/المحاولة لا تمنح مرتين).
+    const award = await awardExamPoints(submission.userId, submission.examId, score);
+
     // مراجعة أسئلة MCQ لعرضها للطالب فور التسليم (النصوص من كاش الأسئلة، بلا استعلام إضافي).
     const graded = gradeMcqAnswers(
       (await getExamQuestions(submission.examId)).filter((question) => question.type === 'mcq'),
@@ -686,6 +901,8 @@ async function finalizeEssaySubmission(
       total: submission.mcqTotal,
       attempts: result.attempts,
       review: graded.review,
+      pointsAwarded: award.awarded,
+      pointsBalance: award.balance ?? null,
     };
   } catch (error) {
     console.error('[finalizeEssaySubmission] Unexpected error:', (error as Error).message);
@@ -723,6 +940,8 @@ function getDefaultEssayResult(
     total: submission.mcqTotal,
     attempts: Math.max(prev.attempts ?? 0, submission.attemptNumber),
     review: [],
+    pointsAwarded: 0,
+    pointsBalance: undefined as number | undefined,
   };
 }
 
@@ -1405,6 +1624,7 @@ app.post('/exams/:id/submit', requireAuth, requireSubscriber, async (c) => {
   try {
     const outcome = await submitExam(reqUser.id, exam, answers, questions);
     clearLatestExamTopCache();
+    const award = await awardExamPoints(reqUser.id, id, outcome.score);
     return c.json({
       status: 'graded',
       score: outcome.score,
@@ -1416,6 +1636,8 @@ app.post('/exams/:id/submit', requireAuth, requireSubscriber, async (c) => {
       maximumPoints: outcome.maximumPoints,
       attempts: (existing?.attempts ?? 0) + 1,
       review: outcome.review,
+      pointsAwarded: award.awarded,
+      pointsBalance: award.balance ?? null,
     });
   } catch (error) {
     const err = error as Error & { code?: string; status?: number };
@@ -2473,6 +2695,8 @@ app.post('/admin/essay-submissions/:id/approve', requireAuth, requireAdmin, asyn
     earnedPoints: finalized.earnedPoints,
     maximumPoints: finalized.maximumPoints,
     passed: finalized.passed,
+    pointsAwarded: finalized.pointsAwarded ?? 0,
+    pointsBalance: finalized.pointsBalance ?? null,
   });
 });
 

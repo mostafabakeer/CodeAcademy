@@ -57,40 +57,66 @@
 
           <div class="menu-card form-card">
             <h2>ادخل العالم</h2>
-            <p class="muted">اسمك وشخصيتك هيفضلوا محفوظين على الجهاز. الحساب مربوط لاحقًا بحساب اللعبة المنفصل.</p>
 
-            <label class="field">
-              <span>اسم الطالب</span>
-              <input id="menu-name" maxlength="16" placeholder="مثال: أحمد_كود" autocomplete="off" spellcheck="false" />
-            </label>
+            <!-- البوابة الأساسية: الدخول بحساب منصة أكاديمية دكتور كود -->
+            <div id="platform-gate" class="platform-gate">
+              <p class="muted">الدخول بحساب أكاديمية دكتور كود. سجّل الدخول من المنصة، وبعدها اضغط «العب» وهتدخل اللعبة تلقائيًا.</p>
 
-            <div class="field-row">
-              <label class="field">
-                <span>الصف</span>
-                <select id="menu-grade">
-                  <option value="10">الصف الأول الثانوي</option>
-                  <option value="11" selected>الصف الثاني الثانوي</option>
-                  <option value="12">الصف الثالث الثانوي</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>الرقم السري (PIN)</span>
-                <input id="menu-pin" type="password" inputmode="numeric" maxlength="6" placeholder="4–6 أرقام" autocomplete="off" />
-              </label>
+              <div id="gate-session" class="gate-session hidden">
+                <div class="gate-avatar">🎓</div>
+                <div class="gate-info">
+                  <b id="gate-name">—</b>
+                  <span id="gate-meta">—</span>
+                </div>
+              </div>
+
+              <p id="gate-hint" class="gate-hint tiny muted">لو سجلت الدخول على المنصة بالفعل، اضغط «متابعة اللعب».</p>
+
+              <button id="menu-resume" class="primary wide big hidden" type="button">▶️ متابعة اللعب</button>
+              <a id="menu-platform-login" class="primary wide big gate-link" href="https://codeacademy2.drcode.workers.dev/login">🔐 تسجيل الدخول من المنصة</a>
+              <button id="menu-logout" class="ghost wide hidden" type="button">🚪 تسجيل الخروج من الجهاز</button>
+              <button id="menu-legacy-toggle" class="ghost wide small" type="button">لديك حساب قديم؟ الدخول بالاسم والـ PIN</button>
             </div>
 
-            <label class="online-toggle" for="menu-online">
-              <input type="checkbox" id="menu-online" />
-              <span>
-                <b>🌐 العب أونلاين مع اللاعبين القريبين منك</b>
-                <em id="menu-online-note">اتصال مباشر P2P (WebRTC) — للأونلاين استخدم اسم مستخدم إنجليزي 3–16 حرف/رقم/_ ونفس الـ PIN.</em>
-              </span>
-            </label>
+            <!-- حساب قديم احتياطي (مخفي افتراضيًا): اسم مستخدم إنجليزي + PIN -->
+            <div id="legacy-login" class="legacy-login hidden">
+              <p class="muted">حساب محلي قديم (اسم مستخدم إنجليزي + PIN). حساب المنصة هو الأساس، وده خيار احتياطي مؤقت.</p>
+
+              <label class="field">
+                <span>اسم المستخدم</span>
+                <input id="menu-name" maxlength="16" placeholder="مثال: ahmed_code" autocomplete="off" spellcheck="false" />
+              </label>
+
+              <div class="field-row">
+                <label class="field">
+                  <span>الصف</span>
+                  <select id="menu-grade">
+                    <option value="10">الصف الأول الثانوي</option>
+                    <option value="11" selected>الصف الثاني الثانوي</option>
+                    <option value="12">الصف الثالث الثانوي</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>الرقم السري (PIN)</span>
+                  <input id="menu-pin" type="password" inputmode="numeric" maxlength="6" placeholder="4–6 أرقام" autocomplete="off" />
+                </label>
+              </div>
+
+              <label class="online-toggle" for="menu-online">
+                <input type="checkbox" id="menu-online" />
+                <span>
+                  <b>🌐 العب أونلاين مع اللاعبين القريبين منك</b>
+                  <em id="menu-online-note">اتصال مباشر P2P (WebRTC) — للأونلاين استخدم اسم مستخدم إنجليزي 3–16 حرف/رقم/_ ونفس الـ PIN.</em>
+                </span>
+              </label>
+
+              <button id="menu-enter" class="primary wide big">🚀 ادخل عالم دكتور كود</button>
+              <button id="menu-quick" class="ghost wide">تجربة سريعة محلية (اسم عشوائي)</button>
+              <button id="menu-legacy-back" class="ghost wide small" type="button">→ رجوع لتسجيل الدخول من المنصة</button>
+            </div>
 
             <p id="menu-error" class="menu-error"></p>
-            <button id="menu-enter" class="primary wide big">🚀 ادخل عالم دكتور كود</button>
-            <button id="menu-quick" class="ghost wide">تجربة سريعة (اسم عشوائي)</button>
-            <p class="tiny muted">نسخة تجريبية: اللعب الفردي محلي بالكامل. وضع «أونلاين» تجريبي: الإشارة عبر سيرفر اللعبة والحركة مباشرة بين اللاعبين القريبين (حتى 6 في المجموعة).</p>
+            <p class="tiny muted">الدخول الأساسي بحساب المنصة. الحساب القديم (اسم + PIN) متاح مؤقتًا كخيار احتياطي.</p>
           </div>
 
           <div class="menu-card custom-card">
@@ -172,15 +198,25 @@
           <div id="killfeed" class="killfeed"></div>
 
           <!-- أزرار جانبية -->
-          <div class="side-actions">
-            <button id="btn-help" class="fab" title="طريقة اللعب">؟</button>
-            <button id="btn-customize" class="fab" title="تخصيص الشخصية">🎨</button>
-            <button id="btn-shop" class="fab" title="المتجر">🛍️</button>
-            <button id="btn-bank" class="fab" title="البنك">🏦</button>
-            <button id="btn-board" class="fab" title="الليدربورد">🏆</button>
-            <button id="btn-chat" class="fab" title="عبارات سريعة">💬</button>
-            <button id="btn-mute" class="fab" title="الصوت">🔊</button>
-            <button id="btn-exit" class="fab exit" title="خروج">🚪</button>
+          <div class="side-actions" id="side-actions">
+            <button id="btn-menu-toggle" class="fab menu-toggle" title="الإعدادات" aria-label="الإعدادات" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.86a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+            <div class="side-actions-menu" id="side-actions-menu">
+              <button id="btn-help" class="fab" title="طريقة اللعب">؟</button>
+              <button id="btn-customize" class="fab" title="تخصيص الشخصية">🎨</button>
+              <button id="btn-rename" class="fab" title="تغيير الاسم" aria-label="تغيير الاسم">✏️</button>
+              <button id="btn-shop" class="fab" title="المتجر">🛍️</button>
+              <button id="btn-bank" class="fab" title="البنك">🏦</button>
+              <button id="btn-wallet" class="fab" title="تحويل الكوينز لنقاط">🪙</button>
+              <button id="btn-board" class="fab" title="الليدربورد">🏆</button>
+              <button id="btn-chat" class="fab" title="عبارات سريعة">💬</button>
+              <button id="btn-mute" class="fab" title="الصوت">🔊</button>
+              <button id="btn-exit" class="fab exit" title="خروج">🚪</button>
+            </div>
           </div>
 
           <!-- الأسلحة -->
@@ -190,7 +226,6 @@
           <div class="controls">
             <div class="move-side">
               <div id="joystick" class="joystick"><i id="joystick-knob"></i></div>
-              <button id="btn-sprint" class="round sprint" title="عدّاء">⚡</button>
             </div>
             <div class="action-side">
               <button id="btn-dash" class="round ability dash" title="اندفاع (Q)">➤<span class="cd" id="dash-cd"></span></button>
@@ -198,8 +233,20 @@
                 <span id="ability-icon">🛡</span><span class="cd" id="ability-cd"></span>
               </button>
               <button id="btn-interact" class="round interact" title="تفاعل">E</button>
+              <button id="btn-sprint" class="round sprint" title="سرعة" aria-label="سرعة">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+              </button>
               <button id="btn-fire" class="round fire" title="إطلاق">✦</button>
             </div>
+          </div>
+
+          <!-- شارة بوابة PvP: تظهر أونلاين فقط طول ما اللاعب لسه مقفول -->
+          <div id="pvp-chip" class="pvp-chip hidden" role="status" title="جاوب 10 أسئلة صح من الصناديق عشان تفتح القتال بين اللاعبين — لحد ساعتها محدش يقدر يهاجمك">
+            <span class="pvp-lock" aria-hidden="true">🔒</span>
+            <span class="pvp-label">PvP مقفول</span>
+            <b id="pvp-chip-count">0/10</b>
           </div>
 
           <div id="interact-hint" class="interact-hint hidden">

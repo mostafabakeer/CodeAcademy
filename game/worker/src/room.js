@@ -19,6 +19,7 @@ const RESPAWN_SEC = 3;
 const SPAWN_IMMUNITY_SEC = 3;
 const NEWBIE_MIN = 5;        // أول 5 دقائق حماية
 const NEWBIE_LEVEL = 5;      // والمستوى أقل من 5 حماية
+const PVP_GATE_CORRECT = 10; // عدد الإجابات الصحيحة المطلوبة قبل فتح PvP (لكل جلسة لعب)
 const VICTIM_COOLDOWN_SEC = 180; // 3 دقائق لنفس الضحية
 const COMBAT_LOCK_SEC = 10;  // قفل الخروج بعد القتال
 const DAILY_LP_CAP_DEFAULT = 200;
@@ -221,7 +222,7 @@ function newPlayerState(pid, name, stats) {
   const now = nowMs();
   const protectionUntil = now + NEWBIE_MIN * 60 * 1000;
   return {
-    pid, name,
+    pid, id: pid, name,
     grade: Number(stats.grade || 11),
     x: 1800, y: 1330,
     angle: -Math.PI / 2,
@@ -242,6 +243,9 @@ function newPlayerState(pid, name, stats) {
     authAt: 0,           // آخر 'mv' موثّق من عميل وضع الأونلاين
     lastBroadcastAt: 0,  // تقييد بث 'p' لـ ~1 هرتز كـ fallback خشن
     lastVictims: {},
+    // بوابة PvP: إجابات صحيحة من صناديق الأسئلة (سؤال لكل صندوق مرة واحدة في الجلسة)
+    pvpCorrect: 0,
+    pvpBoxes: {},
     recentQuestions: [],
     activeBox: null,
     activeQuestion: null,
@@ -255,8 +259,22 @@ function newPlayerState(pid, name, stats) {
   };
 }
 
+// بوابة PvP: اللاعب لسه جاوب أقل من 10 إجابات صح → مش بيقدر يهجم على لاعبين
+// ومحدش يقدر يقتله (حماية كاملة). العدّاد لكل جلسة لعب، والصناديق بتتحسب مرة واحدة.
+function pvpGateCount(st) {
+  return clamp(Math.floor(Number(st && st.pvpCorrect) || 0), 0, PVP_GATE_CORRECT);
+}
+function pvpUnlocked(st) {
+  return pvpGateCount(st) >= PVP_GATE_CORRECT;
+}
+function pvpState(st) {
+  const correct = pvpGateCount(st);
+  return { correct, needed: PVP_GATE_CORRECT, unlocked: correct >= PVP_GATE_CORRECT };
+}
+
 // كل الأوقات بالمللي ثانية — لا تخلط ثواني ومللي ثانية.
 function isProtected(st, now) {
+  if (!pvpUnlocked(st)) return true;
   return st.protectionUntil > now || st.level < NEWBIE_LEVEL;
 }
 
@@ -351,6 +369,7 @@ export class GameRoom {
         id: e.st.pid, name: e.st.name, x: e.st.x, y: e.st.y, angle: e.st.angle,
         hp: e.st.hp, maxHp: e.st.maxHp, level: e.st.level, weapon: e.st.weapon,
         avatar: e.st.avatar || null, bot: e.st.bot || false,
+        pvpUnlocked: pvpUnlocked(e.st),
       }));
   }
 
@@ -361,12 +380,21 @@ export class GameRoom {
   // ---------------------------------------------------------------- persistence (Supabase B)
   async loadStats(pid) {
     try {
-      const rows = await restJson(this.env, `profiles?id=eq.${q(pid)}&select=id,username,grade,avatar,level,xp,lp,kp,bank,coins,max_hp,kills,deaths,correct,wrong,lp_today,lp_day,equipped_weapon,banned`);
+      const fields = 'id,username,grade,avatar,level,xp,lp,kp,bank,coins,max_hp,kills,deaths,correct,wrong,lp_today,lp_day,equipped_weapon,banned';
+      let rows;
+      try {
+        // display_name arrives with migration 012; fall back on databases that
+        // have not applied it yet so the room keeps working.
+        rows = await restJson(this.env, `profiles?id=eq.${q(pid)}&select=${fields},display_name`);
+      } catch {
+        rows = await restJson(this.env, `profiles?id=eq.${q(pid)}&select=${fields}`);
+      }
       const p = rows && rows[0];
       if (!p) return null;
       const weaponIndex = { w_saber: 0, w_staff: 1, w_blade: 2 }[p.equipped_weapon];
+      const displayName = String(p.display_name || '').trim();
       return {
-        id: p.id, name: p.username, grade: p.grade, avatar: p.avatar || {},
+        id: p.id, name: displayName || p.username, grade: p.grade, avatar: p.avatar || {},
         level: Number(p.level || 1), xp: Number(p.xp || 0),
         lp: Number(p.lp || 0), kp: Number(p.kp || 0), bank: Number(p.bank || 0),
         coins: Number(p.coins || 0), max_hp: Number(p.max_hp || MAX_HP),
@@ -483,6 +511,8 @@ export class GameRoom {
           maxHp: st.maxHp,
           zone: z ? z.id : null,
           pvp: isPvP(st.x, st.y),
+          pvpCorrect: pvpGateCount(st),
+          pvpLocked: !pvpUnlocked(st),
           alive: !!st.alive,
           joined: st.joined || null,
           lastMoveAt: st.lastMoveAt || null,
@@ -624,7 +654,8 @@ export class GameRoom {
       t: 'welcome', id: pid,
       you: { name: st.name, x: st.x, y: st.y, hp: st.hp, maxHp: st.maxHp, level: st.level,
              lp: st.lp, kp: st.kp, bank: st.bank, coins: st.coins, xp: st.xp,
-             weapon: st.weapon, avatar: st.avatar, protectionUntil: st.protectionUntil },
+             weapon: st.weapon, avatar: st.avatar, protectionUntil: st.protectionUntil,
+             pvp: pvpState(st) },
       session: { endsAt: st.sessionEndsAt, resumed: session.resumed },
       players: this.snapshot(pid), count: this.onlineCount(), capacity: this.capacity(),
       boxes: this.boxes.map(b => ({ id: b.id, x: b.x, y: b.y, zone: b.zone, difficulty: b.difficulty, active: b.active })),
@@ -642,7 +673,7 @@ export class GameRoom {
         peers: st.p2pPeers || [],
       },
     });
-    this.broadcast({ t: 'join', p: { id: st.pid, name: st.name, x: st.x, y: st.y, avatar: st.avatar, level: st.level } }, pid);
+    this.broadcast({ t: 'join', p: { id: st.pid, name: st.name, x: st.x, y: st.y, avatar: st.avatar, level: st.level, pvpUnlocked: pvpUnlocked(st) } }, pid);
     this.broadcastCount();
     recomputeGroups(this, now, true);
     await this.ensureTick();
@@ -824,6 +855,8 @@ export class GameRoom {
     for (const e of this.online()) {
       const st = e.st;
       if (!st.alive) continue;
+      // اللاعب المقفول ببوابة PvP مش مشارك في الحلبة: لا يتعرض لضرر الانكماش ولا يقدر يفوز.
+      if (!pvpUnlocked(st)) continue;
       const d = Math.hypot(st.x - 1800, st.y - 480);
       if (d > ARENA_RADIUS_MAX) continue;
       ev.participants.add(st.pid);
@@ -849,6 +882,8 @@ export class GameRoom {
   // ---------------------------------------------------------------- combat
   async killPlayerLocked(victimEntry, killerPid, now = nowMs()) {
     const victim = victimEntry.st;
+    // حماية كاملة: اللاعب اللي لسه مفتحش PvP لا يموت بأي سبب (هجوم/حلبة).
+    if (!pvpUnlocked(victim)) return;
     const stolen = Math.max(0, Number(victim.kp) || 0);
     victim.kp = 0;
     victim.hp = 0;
@@ -1038,7 +1073,7 @@ export class GameRoom {
             st.activeQuestion = null;
             st.activeBox = null;
             this.save(ws, meta);
-            this.send(ws, { t: 'quiz_result', correct: false, error: 'expired' });
+            this.send(ws, { t: 'quiz_result', correct: false, error: 'expired', pvp: pvpState(st) });
             return;
           }
 
@@ -1050,13 +1085,14 @@ export class GameRoom {
             st.streak = 0;
             st.boxCooldownUntil = now + WRONG_COOLDOWN_SEC * 1000;
             this.save(ws, meta);
-            this.send(ws, { t: 'quiz_result', correct: false, error: 'timeout', cooldown: WRONG_COOLDOWN_SEC });
+            this.send(ws, { t: 'quiz_result', correct: false, error: 'timeout', cooldown: WRONG_COOLDOWN_SEC, pvp: pvpState(st) });
             return;
           }
           const choice = Number(msg.choice);
           if (!Number.isInteger(choice) || choice < 0 || choice >= (aq.options ? aq.options.length : 4)) return;
 
           const p = st;
+          const answeredBox = st.activeBox; // نلتقطه قبل التصفير عشان نحسبه في بوابة PvP
           st.activeQuestion = null;
           st.activeBox = null;
 
@@ -1091,12 +1127,27 @@ export class GameRoom {
             const leveled = newLvl > p.level;
             if (leveled) { p.level = newLvl; p.hp = p.maxHp; }
             p.boxCooldownUntil = now + 1000;
+            // بوابة PvP: كل صندوق يتحسب مرة واحدة في الجلسة، والعدّاد يقف عند 10.
+            const wasUnlocked = pvpUnlocked(p);
+            if (answeredBox) {
+              if (!p.pvpBoxes || typeof p.pvpBoxes !== 'object') p.pvpBoxes = {};
+              if (!p.pvpBoxes[answeredBox] && pvpGateCount(p) < PVP_GATE_CORRECT) {
+                p.pvpBoxes[answeredBox] = true;
+                p.pvpCorrect = pvpGateCount(p) + 1;
+              }
+            }
+            const gate = pvpState(p);
+            const justUnlocked = !wasUnlocked && gate.unlocked;
             this.save(ws, meta);
             this.send(ws, {
               t: 'quiz_result', correct: true,
               reward: { lp: allowed, kp: base.kp + bonus, coins: base.coins, xp: xpGain, bonus },
               lp: p.lp, kp: p.kp, coins: p.coins, xp: p.xp, level: p.level, leveled,
+              pvp: gate, pvpUnlockedNow: justUnlocked,
             });
+            if (justUnlocked) {
+              this.broadcast({ t: 'pvp_unlock', id: p.pid, name: p.name });
+            }
             this.saveProfile(p.id, {
               lp: p.lp, kp: p.kp, bank: p.bank, coins: p.coins, xp: p.xp, level: p.level,
               kills: p.kills, deaths: p.deaths, correct: p.correct, wrong: p.wrong,
@@ -1111,6 +1162,7 @@ export class GameRoom {
               t: 'quiz_result', correct: false,
               correctText: aq.options ? aq.options[aq.correct] : null,
               cooldown: WRONG_COOLDOWN_SEC,
+              pvp: pvpState(p),
             });
             this.saveProfile(p.id, { wrong: p.wrong }).catch(() => {});
           }
@@ -1120,6 +1172,12 @@ export class GameRoom {
           if (!st.alive) return;
           if (!this.settings.pvpEnabled) { this.send(ws, { t: 'error', reason: 'pvp_disabled' }); return; }
           if (!isPvP(st.x, st.y)) { this.send(ws, { t: 'error', reason: 'pvp_zone_only' }); return; }
+          // بوابة PvP: أقل من 10 إجابات صح = ممنوع الهجوم على اللاعبين (والسيرفر هو الحكم).
+          if (!pvpUnlocked(st)) {
+            const gate = pvpState(st);
+            this.send(ws, { t: 'error', reason: 'pvp_locked', correct: gate.correct, needed: gate.needed });
+            return;
+          }
           if (now - (st.lastCombatAt || 0) < 300) return; // basic cooldown
           const targetId = msg.target;
           const entry = this.byPid(targetId);
@@ -1138,6 +1196,33 @@ export class GameRoom {
           this.save(ws, meta);
           this.save(entry.ws, { ...this.meta(entry.ws), st: t });
           if (t.hp <= 0) await this.killPlayerLocked(entry, st.pid, now);
+          break;
+        }
+        // اسم العرض اتغيّر من /api/profile/name — نعيد قراءته من القاعدة ولا نثق بالعميل.
+        case 'name': {
+          const stats = await this.loadStats(st.pid);
+          if (stats && stats.name && stats.name !== st.name) {
+            st.name = String(stats.name).slice(0, 24);
+            this.save(ws, meta);
+            this.broadcast({ t: 'rename', id: st.pid, name: st.name });
+          }
+          break;
+        }
+        // بعد تحويل الكوينز من /api/wallet/convert نعيد قراءة الرصيد من القاعدة
+        // (المصدر الموثوق) ونبثّه للاعب بدل الثقة بأي رقم من العميل.
+        case 'wallet_sync': {
+          let fresh = NaN;
+          try {
+            const rows = await restJson(this.env, `profiles?id=eq.${q(st.pid)}&select=coins`);
+            if (rows && rows[0]) fresh = Number(rows[0].coins);
+          } catch { /* ignore */ }
+          if (Number.isFinite(fresh) && fresh !== Number(st.coins || 0)) {
+            st.coins = Math.max(0, fresh);
+            this.save(ws, meta);
+            this.broadcast({ t: 'wallet', id: st.pid, coins: st.coins });
+          } else {
+            this.send(ws, { t: 'wallet', id: st.pid, coins: Number(st.coins) || 0 });
+          }
           break;
         }
         case 'say': {

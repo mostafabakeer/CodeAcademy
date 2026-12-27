@@ -1060,7 +1060,7 @@ export default function ExamTake() {
                     onChange={(event) => setEssayAnswers((current) => ({ ...current, [q.id]: event.target.value }))}
                     placeholder={t('exam.essayAnswer')}
                     aria-label={lang === 'ar' ? q.text : q.textEn || q.text}
-                    className="input-fire w-full rounded-xl px-4 py-4 leading-relaxed bg-transparent focus:ring-emerald-500/30 focus:border-emerald-500 resize-y min-h-[160px]"
+                    className="input-fire w-full rounded-xl px-4 py-8 leading-relaxed bg-transparent focus:ring-emerald-500/30 focus:border-emerald-500 resize-y min-h-[200px]"
                   />
                 </div>
               </div>

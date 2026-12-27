@@ -42,6 +42,11 @@ export class Player {
     this.streak = 0;
     this.correct = opts.correct || 0;
     this.wrong = opts.wrong || 0;
+    // بوابة PvP (أونلاين فقط): السيرفر يبعت الحالة في welcome/quiz_result.
+    // الوضع المحلي/الأوفلاين مش مقفول افتراضيًا — القفل بيتفعّل لما السيرفر يقوله.
+    this.pvpCorrect = 0;
+    this.pvpNeeded = 10;
+    this.pvpUnlocked = true;
     this.weapon = opts.weapon || 0;
     this.cooldownAt = 0;
     this.lastHitAt = -999;
@@ -147,6 +152,7 @@ export class Player {
   }
 
   isProtected(now, levelCap = BALANCE.newbieLevel) {
+    if (!this.pvpUnlocked) return true;
     if (this.noProtection) return false;
     return this.protectionUntil > now || this.level < levelCap;
   }

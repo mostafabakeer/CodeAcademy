@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { GameAuthority } from '../client/src/net/authority.js';
 import { WebRTCConnectionManager } from '../client/src/net/connectionManager.js';
 import { InterpolationBuffer } from '../client/src/net/sync.js';
+import { Player } from '../client/src/game/entities.js';
 
 class FakeSignaling {
   constructor(opts) { this.opts = opts; this.sent = []; this.open = false; }
@@ -227,6 +228,125 @@ test('GameAuthority: p الخشن ما يطمسش حركة P2P الحديثة و
   assert.equal(game.remotePlayers.get('pid_b').x, 900);
   auth.onMessage({ t: 'leave', id: 'pid_b' });
   assert.equal(game.remotePlayers.has('pid_b'), false, 'الحذف النهائي فقط عند leave');
+});
+
+test('بوابة PvP (عميل): welcome/اللاعبين يطبّقوا حالة القفل وpvp_unlock يفتح اللاعب البعيد', () => {
+  const { game, calls } = makeGame();
+  const auth = new GameAuthority(game, makeNet(() => {}));
+  auth.onMessage({
+    t: 'welcome', id: 'pid_a', p2p: { auth: true },
+    you: { name: 'أحمد', hp: 100, maxHp: 100, level: 6, pvp: { correct: 3, needed: 10, unlocked: false } },
+    players: [
+      { id: 'pid_b', name: 'سارة', x: 1900, y: 1400, hp: 70, level: 7, weapon: 0, pvpUnlocked: false },
+      { id: 'pid_c', name: 'كريم', x: 1850, y: 1380, hp: 90, level: 9, weapon: 1, pvpUnlocked: true },
+    ],
+  });
+  assert.equal(auth.active, true);
+  assert.equal(game.player.pvpUnlocked, false);
+  assert.equal(game.player.pvpCorrect, 3);
+  assert.equal(game.player.pvpNeeded, 10);
+  assert.equal(game.player.hp, 100);
+  const lockToast = calls.toast.find((t) => String(t[0]).includes('PvP مقفول'));
+  assert.ok(lockToast, 'لازم توست يوضح إن PvP مقفول لحد 10 إجابات');
+  assert.equal(game.remotePlayers.get('pid_b').pvpUnlocked, false);
+  assert.equal(game.remotePlayers.get('pid_c').pvpUnlocked, true);
+
+  // لاعب تاني اتفتح → بث pvp_unlock يحدّث اللاعب البعيد
+  auth.onMessage({ t: 'pvp_unlock', id: 'pid_b', name: 'سارة' });
+  assert.equal(game.remotePlayers.get('pid_b').pvpUnlocked, true);
+
+  // welcome تاني واللاعب مفتوح → مفيش توست قفل جديد
+  const before = calls.toast.length;
+  auth.onMessage({
+    t: 'welcome', id: 'pid_a', p2p: { auth: true },
+    you: { name: 'أحمد', hp: 100, maxHp: 100, level: 6, pvp: { correct: 10, needed: 10, unlocked: true } },
+    players: [],
+  });
+  assert.equal(game.player.pvpUnlocked, true);
+  assert.equal(game.player.pvpCorrect, 10);
+  assert.equal(calls.toast.length, before, 'اللاعب المفتوح مايجيلوش توست قفل');
+});
+
+test('بوابة PvP (عميل): نتيجة السؤال تعرض التقدّم، والفتح يطلّع توست ونوتس فتح', () => {
+  const { game, calls } = makeGame();
+  const auth = new GameAuthority(game, makeNet(() => {}));
+  auth.active = true;
+  game.authority = auth;
+  game.player.pvpUnlocked = false;
+  game.player.pvpCorrect = 2;
+  game.player.pvpNeeded = 10;
+
+  // إجابة غلط: العدّاد مايزيدش + نوتس فيها 2/10
+  auth.onMessage({
+    t: 'quiz_result', correct: false, correctText: 'خطأ', cooldown: 6,
+    pvp: { correct: 2, needed: 10, unlocked: false },
+  });
+  assert.equal(game.player.pvpCorrect, 2);
+  assert.equal(game.player.pvpUnlocked, false);
+  let note = calls.quizResult[0][1].note;
+  assert.ok(note.includes('🔒 PvP 2/10'), `wrong note: ${note}`);
+
+  // إجابة صح: 3/10 + فاضل 7
+  auth.onMessage({
+    t: 'quiz_result', correct: true, pvpUnlockedNow: false,
+    reward: { lp: 10, kp: 10, coins: 4, xp: 12, bonus: 0 },
+    lp: 10, kp: 10, coins: 29, xp: 12, level: 1,
+    pvp: { correct: 3, needed: 10, unlocked: false },
+  });
+  assert.equal(game.player.pvpCorrect, 3);
+  assert.equal(game.player.pvpUnlocked, false);
+  note = calls.quizResult[1][1].note;
+  assert.ok(note.includes('🔒 PvP مقفول: 3/10') && note.includes('فاضل 7'), `progress note: ${note}`);
+
+  // الإجابة العاشرة: القفل يتفتح فورًا + توست فتح + نوتس فتح
+  const toastBefore = calls.toast.length;
+  auth.onMessage({
+    t: 'quiz_result', correct: true, pvpUnlockedNow: true,
+    reward: { lp: 10, kp: 10, coins: 4, xp: 12, bonus: 0 },
+    lp: 20, kp: 20, coins: 33, xp: 24, level: 1,
+    pvp: { correct: 10, needed: 10, unlocked: true },
+  });
+  assert.equal(game.player.pvpCorrect, 10);
+  assert.equal(game.player.pvpUnlocked, true);
+  note = calls.quizResult[2][1].note;
+  assert.ok(note.includes('اتفتح PvP'), `unlock note: ${note}`);
+  const unlockToast = calls.toast.slice(toastBefore).find((t) => String(t[0]).includes('اتفتح PvP'));
+  assert.ok(unlockToast, 'لازم توست فتح PvP');
+  assert.equal(unlockToast[1], 'ok');
+});
+
+test('بوابة PvP (عميل): رفض pvp_locked يعرض رسالة فيها المتبقي من الإجابات', () => {
+  const { game, calls } = makeGame();
+  const auth = new GameAuthority(game, makeNet(() => {}));
+  auth.active = true;
+  game.authority = auth;
+  game.player.pvpUnlocked = false;
+  game.player.pvpCorrect = 4;
+  game.player.pvpNeeded = 10;
+  auth._lastHintAt = -Infinity;
+  auth.onMessage({ t: 'error', reason: 'pvp_locked', correct: 4, needed: 10 });
+  const hint = calls.hint.map((h) => String(h[0])).find((s) => s.includes('PvP مقفول'));
+  assert.ok(hint, 'لازم hint لرفض pvp_locked');
+  assert.ok(hint.includes('جاوب 6 سؤال صح') && hint.includes('(4/10)'), `hint: ${hint}`);
+});
+
+test('Player: بوابة PvP — الافتراضي مفتوح محليًا، والقفل بيحمي حتى مع انتهاء حماية المبتدئ', () => {
+  const local = new Player({ id: 'p1', level: 20 });
+  assert.equal(local.pvpUnlocked, true, 'الوضع المحلي مش مقفول افتراضيًا');
+  assert.equal(local.isProtected(100), false);
+  const locked = new Player({ id: 'p2', level: 20 });
+  locked.pvpUnlocked = false;
+  assert.equal(locked.isProtected(100), true, 'المقفول محمي بالكامل');
+  locked.noProtection = true;
+  // noProtection بتلغي حماية المبتدئ/الوقت، لكن مش قفل بوابة PvP
+  assert.equal(locked.isProtected(100), true);
+  locked.pvpUnlocked = true;
+  assert.equal(locked.isProtected(100), false, 'بعد الفتح الحماية العادية بترجع للسلوك القديم');
+  const newbie = new Player({ id: 'p3', level: 2 });
+  assert.equal(newbie.isProtected(100), true, 'المبتدئ لسه محمي');
+  newbie.pvpUnlocked = false;
+  newbie.dropProtection();
+  assert.equal(newbie.isProtected(100), true, 'المقفول محمي حتى بعد dropProtection');
 });
 
 test('ConnectionManager: onGameMessage + sendGame + mv عند تفعيل authority', async (t) => {

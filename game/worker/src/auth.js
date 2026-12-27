@@ -60,6 +60,19 @@ export function bearer(request) {
   return h.startsWith('Bearer ') ? h.slice(7).trim() : '';
 }
 
+/** يقرأ كوكي واحدة من ترويسة الطلب (بدون مكتبات). */
+export function readCookie(request, name) {
+  const raw = request.headers.get('cookie') || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() !== name) continue;
+    const value = part.slice(idx + 1).trim();
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+  return '';
+}
+
 // ---------------------------------------------------------------------------
 // Login PIN (trial build). The PIN never reaches the database in clear text:
 // we keep HMAC-SHA256(pepper, salt || pin). The pepper is a Worker secret, so

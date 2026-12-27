@@ -34,7 +34,7 @@ import {
 import { Player, Bullet, ParticleSystem, FloatingTexts, levelFromXp, xpForLevel } from './entities.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
-import { clamp, angleLerp, rand, pick, now as realNow } from './utils.js';
+import { clamp, angleLerp, rand, pick, fmt, now as realNow } from './utils.js';
 import { WebRTCConnectionManager } from '../net/connectionManager.js';
 import { GameAuthority } from '../net/authority.js';
 import { InterpolationBuffer } from '../net/sync.js';
@@ -690,6 +690,7 @@ export class Game {
     let bd = range * range;
     for (const o of this.players) {
       if (o === p || !o.alive) continue;
+      if (!o.pvpUnlocked) continue; // لسه مقفول ببوابة PvP → مش هدف
       if (this.time < o.immunityUntil) continue;
       if (o.isProtected(this.time)) continue;
       const oz = this.world.zoneAt(o.x, o.y);
@@ -709,6 +710,16 @@ export class Game {
     const zone = this.world.zoneAt(p.x, p.y);
     if (zone && zone.kind === 'safe') {
       this.hint('لا يمكن القتال داخل الساحة الآمنة 🛡', 3000);
+      return;
+    }
+    // بوابة PvP (أونلاين فقط): قبل 10 إجابات صح من الصناديق ممنوع الهجوم على اللاعبين.
+    if (this.authority && this.authority.isActive && !p.pvpUnlocked) {
+      if (this.time - (this._pvpHintAt || -99) > 1.4) {
+        this._pvpHintAt = this.time;
+        const have = Math.max(0, p.pvpCorrect | 0);
+        const need = Math.max(1, p.pvpNeeded || 10);
+        this.hint(`🔒 PvP مقفول: جاوب ${Math.max(0, need - have)} سؤال صح كمان من الصناديق (${have}/${need})`, 2800);
+      }
       return;
     }
     if (p.isProtected(this.time)) {
@@ -954,6 +965,8 @@ export class Game {
     if (this.authority.isActive) {
       // الضرر/القتال موثّق من السيرفر: نبعت نية الهجوم فقط ونعرض أثر الرصاصة.
       if (attackerId === this.selfId && victim !== this.player) {
+        // بوابة PvP: لا نرسل نية هجوم لو المهاجم أو الهدف لسه مقفول.
+        if (!this.player.pvpUnlocked || !victim.pvpUnlocked) return false;
         this.authority.send('atk', { target: victim.id });
         this.particles.burst(bullet.x, bullet.y, 6, {
           color: bullet.color, speed: 120, life: 0.22, size: 2.5,
@@ -1672,6 +1685,99 @@ export class Game {
     this.ui.renderShop();
   }
 
+  // ------------------------------------------------------------
+  // تحويل الكوينز (GC) إلى نقاط المنصة: 1 نقطة = 10 كوينز.
+  // الخصم والإضافة بيحصلوا على السيرفر (RPC آمن + idempotency)،
+  // والعميل بياخد الرصيد الجديد من رد السيرفر فقط.
+  // ------------------------------------------------------------
+  openWallet() {
+    this.ui.openWallet();
+  }
+
+  async convertCoinsToPoints(rawPoints, idempotencyKey) {
+    const points = Math.trunc(Number(rawPoints));
+    if (!Number.isFinite(points) || points < 1 || points > 1000000) {
+      return { ok: false, error: 'invalid_points' };
+    }
+    const token = this.netCfg && this.netCfg.token;
+    if (!token) return { ok: false, error: 'platform_required' };
+    let res;
+    let data;
+    try {
+      res = await fetch('/api/wallet/convert', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ points, ...(idempotencyKey ? { idempotencyKey } : {}) }),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch {
+      return { ok: false, error: 'offline', refunded: false, pending: true, retryable: true };
+    }
+    if (data && Number.isFinite(Number(data.coins)) && data.coins !== null) {
+      this.player.coins = Math.max(0, Math.round(Number(data.coins)));
+      if (this.ui && this.ui.el && this.ui.el.coins) this.ui.el.coins.textContent = fmt(this.player.coins);
+      this.saveProfile();
+    }
+    if (!res.ok || !data || data.ok !== true) {
+      const code = String((data && (data.error || data.code)) || 'server');
+      const refunded = !!(data && data.refunded);
+      const pending = !!(data && data.pending) || res.status == null;
+      // Keep the same idempotency key whenever the outcome is not settled:
+      // pending transfer, missing/unknown status (network-like ambiguity), or 5xx
+      // when no definitive refund happened.
+      const retryable = !refunded && (pending || res.status >= 500);
+      return {
+        ok: false,
+        error: code,
+        status: res.status,
+        coins: data && data.coins != null ? Number(data.coins) : null,
+        refunded,
+        pending,
+        retryable,
+      };
+    }
+    if (this.net) this.net.sendGame({ t: 'wallet_sync' });
+    return {
+      ok: true,
+      points: Number(data.points) || points,
+      gc: Number(data.gc) || points * 10,
+      coins: Number.isFinite(Number(data.coins)) ? Number(data.coins) : this.player.coins,
+      platformBalance: data.platformBalance,
+    };
+  }
+
+  async fetchWallet() {
+    const token = this.netCfg && this.netCfg.token;
+    if (!token) return null;
+    try {
+      const res = await fetch('/api/wallet', {
+        credentials: 'same-origin',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok !== true) return null;
+      if (data.coins !== null && Number.isFinite(Number(data.coins))) {
+        this.player.coins = Math.max(0, Math.round(Number(data.coins)));
+        if (this.ui && this.ui.el && this.ui.el.coins) this.ui.el.coins.textContent = fmt(this.player.coins);
+        this.saveProfile();
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  async loadWalletInfo() {
+    const data = await this.fetchWallet();
+    if (data) return data;
+    const token = this.netCfg && this.netCfg.token;
+    return { ok: true, coins: Math.round(this.player.coins || 0), linked: !!token, transfers: [] };
+  }
+
   openLeaderboard() {
     const rows = this.players
       .map((p) => ({
@@ -1691,6 +1797,70 @@ export class Game {
 
   openHelp() {
     this.ui.renderHelp();
+  }
+
+  // ------------------------------------------------------------
+  // اسم العرض: الحساب القديم/المحلي يتغيّر محليًا، والحساب المتصل
+  // يتغيّر من السيرفر فقط (POST /api/profile/name) ثم يُزامَن للحضور.
+  // ------------------------------------------------------------
+  async renamePlayer(raw) {
+    const value = String(raw == null ? '' : raw)
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 16)
+      .trim();
+    if (
+      value.length < 2 ||
+      !/^[A-Za-z0-9_\u0600-\u06FF ]{2,16}$/.test(value) ||
+      !/[A-Za-z0-9\u0621-\u064A\u0660-\u0669\u066E-\u06D3]/.test(value)
+    ) {
+      return { ok: false, error: 'name_invalid' };
+    }
+    if (value === this.player.name) return { ok: true, unchanged: true };
+
+    const token = this.netCfg && this.netCfg.token;
+    if (!token) {
+      this.applyName(value);
+      return { ok: true, offline: true };
+    }
+
+    let res;
+    let data;
+    try {
+      res = await fetch('/api/profile/name', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ displayName: value }),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch {
+      return { ok: false, error: 'offline' };
+    }
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'server', until: data.until };
+    }
+    const accepted = data.profile && data.profile.displayName ? data.profile.displayName : value;
+    this.applyName(accepted);
+    if (this.net) this.net.sendGame({ t: 'name' });
+    return {
+      ok: true,
+      unchanged: !!data.unchanged,
+      until: data.cooldownUntil || null,
+      profile: data.profile,
+    };
+  }
+
+  applyName(raw) {
+    const name = String(raw == null ? '' : raw).trim().slice(0, 16);
+    if (!name || name === this.player.name) return;
+    this.player.name = name;
+    this.syncNetProfile();
+    this.saveProfile();
   }
 
   debugStartArena() {

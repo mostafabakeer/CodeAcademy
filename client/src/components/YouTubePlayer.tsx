@@ -270,7 +270,7 @@ export default function YouTubePlayer({
           )}
           <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
             <div className="flex h-20 w-20 items-center justify-center rounded-full bg-fire-500 shadow-lg transition-transform hover:scale-110">
-              <svg className="ml-1 h-10 w-10 text-white" fill="currentColor" viewBox="0 0 24 24">
+              <svg className="ms-1 h-10 w-10 text-white" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M8 5v14l11-7z" />
               </svg>
             </div>

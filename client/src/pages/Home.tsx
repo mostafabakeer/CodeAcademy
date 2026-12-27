@@ -103,7 +103,7 @@ export default function Home() {
         </div>
 
         {/* نافذة كود ترحيبية بطابع خاص */}
-        <div className="relative mt-8 grid gap-4 lg:grid-cols-2">
+        <div className="relative mt-8 grid gap-4 lg:grid-cols-2 min-w-0">
           <div className="term-win">
             <div className="term-bar">
               <span className="dot dot-r" />
@@ -150,7 +150,7 @@ export default function Home() {
       )}
 
       {/* اختصارات */}
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { to: '/courses', icon: '📚', label: t('home.goToCourses') },
           { to: '/codelab', icon: '💻', label: t('home.goToCodeLab') },

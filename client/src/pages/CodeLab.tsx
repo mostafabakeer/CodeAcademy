@@ -846,7 +846,7 @@ export default function CodeLab() {
                     <button
                       onClick={(e) => { e.stopPropagation(); deleteFile(f.id); }}
                       aria-label={t('code.deleteFile')}
-                      className="ml-2 rounded-md bg-ink-800/80 p-1.5 text-gray-400 transition-colors hover:text-fire-400 sm:bg-transparent sm:opacity-0 sm:group-hover:opacity-100"
+                      className="ms-2 rounded-md bg-ink-800/80 p-1.5 text-gray-400 transition-colors hover:text-fire-400 sm:bg-transparent sm:opacity-0 sm:group-hover:opacity-100"
                     >
                       🗑
                     </button>
@@ -993,22 +993,22 @@ export default function CodeLab() {
         </div>
       </div>
       {fullPreview !== null && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-ink-950">
-          <div className="flex items-center justify-between border-b border-ink-700 bg-ink-900 px-4 py-3">
+        <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 pt-[env(safe-area-inset-top)_px] pb-[env(safe-area-inset-bottom)_px]">
+          <div className="flex items-center justify-between border-b border-ink-700 bg-ink-900 px-4 py-3 min-w-0">
             <h3 className="text-sm font-bold text-gray-300">
               {t('code.fullPreview')}
             </h3>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
               {fullPreviewType === 'html' && (
                 <>
                   <button
                     onClick={() => setShowConsole(!showConsole)}
-                    className={`btn-ghost-fire rounded-lg px-4 py-1.5 text-sm font-bold ${showConsole ? 'bg-fire-500/20' : ''}`}
+                    className={`btn-ghost-fire rounded-lg px-3 py-1.5 text-sm font-bold ${showConsole ? 'bg-fire-500/20' : ''}`}
                     title={t('code.console') || 'Console'}
                   >
                     🖥 {t('code.console') || 'Console'}
                     {consoleMessages.length > 0 && (
-                      <span className="ml-1.5 px-1.5 py-0.5 text-xs bg-fire-500/20 text-fire-300 rounded-full">
+                      <span className="ms-1.5 px-1.5 py-0.5 text-xs bg-fire-500/20 text-fire-300 rounded-full">
                         {consoleMessages.length}
                       </span>
                     )}
@@ -1023,7 +1023,7 @@ export default function CodeLab() {
                         );
                       }
                     }}
-                    className="btn-ghost-fire rounded-lg px-4 py-1.5 text-sm font-bold"
+                    className="btn-ghost-fire rounded-lg px-3 py-1.5 text-sm font-bold"
                     title={t('code.focusIframe') || 'Focus iframe'}
                   >
                     🔍
@@ -1036,7 +1036,7 @@ export default function CodeLab() {
                   setConsoleMessages([]);
                   setShowConsole(false);
                 }}
-                className="rounded-lg bg-fire-500/15 px-4 py-1.5 text-sm font-bold text-fire-300 hover:bg-fire-500/25"
+                className="rounded-lg bg-fire-500/15 px-3 py-1.5 text-sm font-bold text-fire-300 hover:bg-fire-500/25"
               >
                 ✕ {t('common.close')}
               </button>
@@ -1059,7 +1059,7 @@ export default function CodeLab() {
                         <span className={`font-bold ${msg.type === 'error' ? 'text-red-400' : msg.type === 'warn' ? 'text-yellow-400' : msg.type === 'info' ? 'text-blue-400' : 'text-green-400'}`}>
                           {msg.type.toUpperCase()}
                         </span>
-                        <span className="ml-2 text-gray-300">
+                        <span className="ms-2 text-gray-300">
                           {msg.args.map((a) => (typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a))).join(' ')}
                         </span>
                       </div>

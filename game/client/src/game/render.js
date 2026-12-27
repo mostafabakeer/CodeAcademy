@@ -103,6 +103,19 @@ export function drawGround(ctx, cam, world, time, state) {
     ctx.restore();
   }
 
+  // معلم الساحة المركزية (visual landmark)
+  ctx.save();
+  const cx = 1800, cy = 1200;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 0.8);
+  ctx.strokeStyle = `rgba(34,211,238,${0.10 + pulse * 0.05})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 150, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = `rgba(229,72,77,${0.08 + pulse * 0.04})`;
+  ctx.beginPath(); ctx.arc(cx, cy, 210, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(34,211,238,0.04)';
+  ctx.beginPath(); ctx.arc(cx, cy, 150, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
   // شظايا كود أرضية
   ctx.save();
   ctx.textAlign = 'center';
@@ -324,6 +337,22 @@ function drawAtmosphere(ctx, W, H, time) {
   fog.addColorStop(1, 'rgba(79,209,224,0)');
   ctx.fillStyle = fog;
   ctx.fillRect(0, 0, W, H);
+
+  // هالات لونية تميز المناطق (تساعد الإحساس بعالم متصل)
+  const zones = [
+    { x: 1800, y: 1200, r: 620, c: 'rgba(34,211,238,0.035)' }, // الساحة
+    { x: 640, y: 790, r: 520, c: 'rgba(168,85,247,0.04)' },    // المعرفة
+    { x: 2940, y: 790, r: 520, c: 'rgba(245,158,11,0.035)' },  // الصناعة
+    { x: 1800, y: 480, r: 360, c: 'rgba(239,68,68,0.04)' },    // التحدي
+    { x: 1800, y: 2060, r: 520, c: 'rgba(239,68,68,0.03)' },   // البراري
+  ];
+  for (const z of zones) {
+    const g = ctx.createRadialGradient(z.x, z.y, 40, z.x, z.y, z.r);
+    g.addColorStop(0, z.c);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(z.x - z.r, z.y - z.r, z.r * 2, z.r * 2);
+  }
   ctx.restore();
 }
 
@@ -442,6 +471,80 @@ function drawZoneFloor(ctx, z, time) {
     }
     ctx.restore();
   }
+
+  // لمسة هوية بصرية لكل منطقة
+  drawZoneMotif(ctx, z, time);
+  ctx.restore();
+}
+
+function drawZoneMotif(ctx, z, time) {
+  ctx.save();
+  const c = z.color || '#22d3ee';
+  if (z.id === 'safe') {
+    // دوائر مركزية هادئة للساحة الآمنة
+    ctx.strokeStyle = hexA(c, 0.10);
+    ctx.lineWidth = 1.5;
+    for (let r = 90; r < 280; r += 70) {
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // صليب محاور خفيف
+    ctx.strokeStyle = hexA('#e2e8f0', 0.05);
+    ctx.beginPath();
+    ctx.moveTo(z.x - 260, z.y); ctx.lineTo(z.x + 260, z.y);
+    ctx.moveTo(z.x, z.y - 260); ctx.lineTo(z.x, z.y + 260);
+    ctx.stroke();
+  } else if (z.id === 'library') {
+    // خطوط معرفة أفقية + نقاط
+    ctx.strokeStyle = hexA(c, 0.08);
+    ctx.lineWidth = 1;
+    for (let x = z.x + 40; x < z.x + z.w - 20; x += 90) {
+      ctx.beginPath(); ctx.moveTo(x, z.y + 30); ctx.lineTo(x, z.y + z.h - 30); ctx.stroke();
+    }
+    ctx.fillStyle = hexA(c, 0.08);
+    for (let y = z.y + 70; y < z.y + z.h - 40; y += 80) {
+      for (let x = z.x + 70; x < z.x + z.w - 40; x += 90) {
+        ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  } else if (z.id === 'factory') {
+    // خطوط صناعية قطرية
+    ctx.save();
+    ctx.beginPath(); roundRect(ctx, z.x, z.y, z.w, z.h, 26); ctx.clip();
+    ctx.strokeStyle = hexA(c, 0.06);
+    ctx.lineWidth = 1;
+    for (let x = z.x - z.h; x < z.x + z.w + 40; x += 70) {
+      ctx.beginPath(); ctx.moveTo(x, z.y + z.h); ctx.lineTo(x + z.h, z.y); ctx.stroke();
+    }
+    ctx.restore();
+    // نقاط تثبيت
+    ctx.fillStyle = hexA(c, 0.10);
+    for (const [px, py] of [[z.x+60,z.y+60],[z.x+z.w-60,z.y+60],[z.x+60,z.y+z.h-60],[z.x+z.w-60,z.y+z.h-60]]) {
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI*2); ctx.fill();
+    }
+  } else if (z.id === 'arena') {
+    // حلقات ساحة
+    ctx.strokeStyle = hexA(c, 0.10);
+    ctx.lineWidth = 1.5;
+    for (let r = 70; r < z.r; r += 70) {
+      ctx.beginPath(); ctx.arc(z.x, z.y, r, 0, Math.PI*2); ctx.stroke();
+    }
+    // خطوط محور
+    ctx.strokeStyle = hexA('#f8fafc', 0.05);
+    ctx.beginPath();
+    ctx.moveTo(z.x - z.r + 30, z.y); ctx.lineTo(z.x + z.r - 30, z.y);
+    ctx.moveTo(z.x, z.y - z.r + 30); ctx.lineTo(z.x, z.y + z.r - 30);
+    ctx.stroke();
+  } else if (z.id === 'wilds') {
+    // بقع أرض طبيعية
+    ctx.fillStyle = hexA(c, 0.05);
+    for (let i = 0; i < 6; i++) {
+      const px = z.x + 120 + i * 170;
+      const py = z.y + 90 + (i % 2) * 120;
+      ctx.beginPath(); ctx.ellipse(px, py, 70, 28, (i%3)*0.3, 0, Math.PI*2); ctx.fill();
+    }
+  }
   ctx.restore();
 }
 
@@ -454,9 +557,22 @@ export function drawZoneLabels(ctx, cam, world, time) {
     // داخل قمة الدائرة (بعيدًا عن فتحة الباب الشمالية) وفوق السور للمستطيلات
     const ly = z.shape === 'circle' ? z.y - z.r + 64 : z.y - 64;
     if (!cam.inView(lx, ly, 260)) continue;
+    // نخفّت شارة المنطقة لما تقرب من حواف الشاشة (الشريط العلوي / أزرار
+    // التحكم تحت) عشان ما تتلخبطش مع أزرار الـ HUD على الشاشات الصغيرة.
+    const sx = cam.vw / 2 + (lx - cam.x) * cam.scale;
+    const sy = cam.vh / 2 + (ly - cam.y) * cam.scale;
+    const edge = Math.min(sx, cam.vw - sx);
+    const bottomLimit = cam.vh - Math.min(cam.vh * 0.36, 215);
+    const alpha = Math.min(
+      clamp((edge - 60) / 70, 0, 1),
+      clamp((bottomLimit - sy + 24) / 60, 0, 1),
+      clamp((sy - 64) / 46, 0, 1),
+    );
+    if (alpha <= 0.02) continue;
     // شارة عنوان أنيقة (pill) بدل نص عائم قد يتقاطع مع الـ HUD
     ctx.save();
     ctx.direction = 'rtl';
+    ctx.globalAlpha = alpha;
     ctx.font = `800 19px ${FONT}`;
     const tw = ctx.measureText(z.name).width;
     const pw = tw + 30;
@@ -473,7 +589,7 @@ export function drawZoneLabels(ctx, cam, world, time) {
     ctx.fillText(z.name, lx, ly - 5.5);
     ctx.restore();
     ctx.save();
-    ctx.globalAlpha = 0.85;
+    ctx.globalAlpha = 0.85 * alpha;
     ctx.font = `600 11.5px ${FONT}`;
     ctx.fillStyle = 'rgba(190,206,232,0.6)';
     ctx.textAlign = 'center';
@@ -1019,6 +1135,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   const accent = (getKit(p.kit) || {}).color || pal.outfit.accent;
 
   // هالة خارجية بلون الشخصية
+  // هالة خلفية + لمسة بطل (cape silhouette)
   const halo = ctx.createRadialGradient(0, 0, R * 0.5, 0, 0, R + 18);
   halo.addColorStop(0, hexA(accent, 0.34));
   halo.addColorStop(1, hexA(accent, 0));
@@ -1026,6 +1143,20 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   ctx.beginPath();
   ctx.arc(0, 0, R + 18, 0, Math.PI * 2);
   ctx.fill();
+
+  // وشاح/عباءة خفيفة خلف التوكن لإحساس "بطل"
+  ctx.save();
+  ctx.globalAlpha = isSelf ? 0.28 : 0.18;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(-R * 0.75, -R * 0.2);
+  ctx.quadraticCurveTo(-R * 1.15, R * 0.9, -R * 0.15, R * 1.35);
+  ctx.lineTo(R * 0.15, R * 1.35);
+  ctx.quadraticCurveTo(R * 1.15, R * 0.9, R * 0.75, -R * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.restore();
 
   // قاعدة داكنة تحت الصورة
   ctx.fillStyle = 'rgba(6,11,22,0.96)';
@@ -1214,23 +1345,31 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   // الاسم تحت التوكن — شارة pill صغيرة لقراءة أوضح
   const nameY = p.y + 51;
   ctx.save();
-  ctx.font = `700 11.5px ${FONT}`;
+  ctx.font = `800 12px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'rtl';
   const nw = ctx.measureText(p.name).width;
-  const pw = nw + 16;
-  const ph = 18;
-  roundRect(ctx, p.x - pw / 2, nameY - ph / 2, pw, ph, 9);
-  ctx.fillStyle = isSelf ? 'rgba(8, 22, 38, 0.82)' : 'rgba(6, 11, 22, 0.72)';
+  const pw = nw + 22;
+  const ph = 20;
+  // ظل خفيف للقراءة
+  ctx.shadowColor = isSelf ? 'rgba(34,211,238,0.35)' : 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = isSelf ? 10 : 6;
+  roundRect(ctx, p.x - pw / 2, nameY - ph / 2, pw, ph, 10);
+  ctx.fillStyle = isSelf ? 'rgba(10, 28, 46, 0.92)' : 'rgba(7, 12, 24, 0.84)';
   ctx.fill();
-  if (isSelf) {
-    ctx.strokeStyle = 'rgba(79, 209, 224, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.fillStyle = isSelf ? '#8fe3ee' : '#dbe6f8';
-  ctx.fillText(p.name, p.x, nameY + 0.5);
+  ctx.shadowBlur = 0;
+  // حد
+  ctx.strokeStyle = isSelf ? 'rgba(79, 209, 224, 0.6)' : 'rgba(148, 163, 184, 0.22)';
+  ctx.lineWidth = isSelf ? 1.2 : 1;
+  ctx.stroke();
+  // نقطة حالة صغيرة
+  ctx.fillStyle = isSelf ? '#22d3ee' : '#7dd3fc';
+  ctx.beginPath();
+  ctx.arc(p.x - pw / 2 + 8, nameY, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = isSelf ? '#bff7ff' : '#e6eefc';
+  ctx.fillText(p.name, p.x + 3, nameY + 0.5);
   ctx.restore();
 
   // فقاعة الكلام

@@ -18,6 +18,7 @@ const ERRORS = {
   no_question: 'ما فيش سؤال نشط حاليًا',
   pvp_disabled: 'القتال معطّل من المعلّم',
   pvp_zone_only: 'القتال مسموح خارج الساحة الآمنة فقط 🛡',
+  pvp_locked: '🔒 PvP مقفول — جاوب 10 أسئلة صح من الصناديق الأول',
   protected: 'اللاعب ده محمي حاليًا',
   server: 'حصل خطأ في السيرفر — حاول تاني',
 };
@@ -82,8 +83,20 @@ export class GameAuthority {
         this.hint(HINTS[msg.text] || null);
         break;
       case 'error':
-        this.hint(ERRORS[msg.reason] || (msg.reason ? `السيرفر رفض الطلب (${msg.reason})` : null));
+        if (msg.reason === 'pvp_locked') {
+          const g = this.game;
+          const have = Math.max(0, Math.floor(num(msg.correct, g.player.pvpCorrect)));
+          const need = Math.max(1, Math.floor(num(msg.needed, g.player.pvpNeeded || 10)));
+          this.hint(`🔒 PvP مقفول: جاوب ${Math.max(0, need - have)} سؤال صح كمان من الصناديق (${have}/${need})`);
+        } else {
+          this.hint(ERRORS[msg.reason] || (msg.reason ? `السيرفر رفض الطلب (${msg.reason})` : null));
+        }
         break;
+      case 'pvp_unlock': {
+        const rp = typeof msg.id === 'string' ? this.game.remotePlayers.get(msg.id) : null;
+        if (rp) rp.pvpUnlocked = true;
+        break;
+      }
       case 'banked':
         this.onBanked(msg);
         break;
@@ -129,6 +142,27 @@ export class GameAuthority {
       case 'lock':
         this.game.ui.toast('وصل السيرفر للحد اليومي المجاني — اللعب متوقف مؤقتًا', 'warn', 5000);
         break;
+      case 'rename': {
+        if (typeof msg.id !== 'string' || typeof msg.name !== 'string' || !msg.name) break;
+        const name = msg.name.slice(0, 24);
+        if (msg.id === this.game.selfId) {
+          this.game.applyName?.(name);
+        } else {
+          const rp = this.game.remotePlayers.get(msg.id);
+          if (rp) rp.name = name;
+        }
+        break;
+      }
+      case 'wallet': {
+        const coins = Number(msg.coins);
+        if (!Number.isFinite(coins) || coins < 0) break;
+        if (msg.id === this.game.selfId || msg.id === this.game.player.id) {
+          this.game.player.coins = coins;
+          this.game.saveProfile();
+          this.game.ui.onWalletCoins?.(coins);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -169,6 +203,7 @@ export class GameAuthority {
     if (Number.isFinite(Number(you.protectionUntil))) {
       p.protectionUntil = Math.max(0, (Number(you.protectionUntil) - Date.now()) / 1000);
     }
+    this.applyPvp(you.pvp, { welcome: true });
     p.alive = p.hp > 0;
     p.boxCooldownUntil = 0;
     p.deathShown = false;
@@ -187,6 +222,37 @@ export class GameAuthority {
     }
     this.game.saveProfile();
     if (this.net) this.net.forcePos();
+  }
+
+  /**
+   * تطبيق حالة بوابة PvP القادمة من السيرفر (welcome / quiz_result).
+   * أقل من 10 إجابات صحيحة = اللاعب مقفول: لا يهجم ومحدش يقدر يقتله.
+   * @param {{correct?:number, needed?:number, unlocked?:boolean}} pvp
+   * @param {{welcome?:boolean}} [opts]
+   */
+  applyPvp(pvp, opts = {}) {
+    if (!pvp || typeof pvp !== 'object') return null;
+    const g = this.game;
+    const p = g.player;
+    const needed = Math.max(1, Math.floor(num(pvp.needed, p.pvpNeeded || 10)));
+    const correct = clamp(Math.floor(num(pvp.correct, p.pvpCorrect)), 0, needed);
+    const wasUnlocked = p.pvpUnlocked !== false;
+    p.pvpNeeded = needed;
+    p.pvpCorrect = correct;
+    p.pvpUnlocked = pvp.unlocked === true || correct >= needed;
+    if (opts.welcome) {
+      if (!p.pvpUnlocked) {
+        g.ui.toast('🔒 PvP مقفول لحد ما تجاوب 10 أسئلة صح من الصناديق — ومحدش يقدر يهاجمك.', 'info', 5200);
+      }
+      return { correct, needed, unlocked: p.pvpUnlocked, justUnlocked: false };
+    }
+    const justUnlocked = !wasUnlocked && p.pvpUnlocked;
+    if (justUnlocked) {
+      g.ui.toast('🔓 اتفتح PvP! بقيت تقدر تهاجم لاعبين — وخد بالك بقيت معرّض للهجوم كمان.', 'ok', 4600);
+      g.floating?.add?.(p.x, p.y - 54, '🔓 PvP مفتوح!', '#fbbf24', 18);
+      g.particles.burst(p.x, p.y, 26, { color: '#fbbf24', speed: 190, life: 0.8, size: 4 });
+    }
+    return { correct, needed, unlocked: p.pvpUnlocked, justUnlocked };
   }
 
   applyServerBox(b) {
@@ -229,6 +295,7 @@ export class GameAuthority {
     if (Number.isFinite(Number(s.maxHp))) p.maxHp = Math.max(1, Number(s.maxHp));
     if (Number.isFinite(Number(s.level))) p.level = clamp(Number(s.level) | 0, 1, 99);
     if (Number.isFinite(Number(s.weapon))) p.weapon = Number(s.weapon) | 0;
+    if (typeof s.pvpUnlocked === 'boolean') p.pvpUnlocked = s.pvpUnlocked;
     if (s.alive === false) {
       p.alive = false;
       p.respawnAt = 0;
@@ -314,6 +381,7 @@ export class GameAuthority {
   onQuizResult(msg) {
     const g = this.game;
     const p = g.player;
+    const gate = this.applyPvp(msg.pvp);
     if (g.activeBox) {
       g.activeBox.active = false;
       g.activeBox.respawnAt = Infinity;
@@ -345,22 +413,24 @@ export class GameAuthority {
         g.particles.burst(p.x, p.y, 30, { color: '#fbbf24', speed: 200, life: 0.9, size: 4 });
       }
       const rewardText = `+${baseLp} LP · +${baseKp} KP · +${coins} كوينز · +${xp} XP${bonus ? ` · مكافأة سلسلة +${bonus} KP` : ''}${baseLp === 0 ? ' · وصلت سقف LP اليومي' : ''}`;
-      g.ui.quizResult(true, {
-        rewardText,
-        note: baseLp === 0 ? 'وصلت سقف LP اليومي — كمّل KP للتنافس.' : 'LP محفوظة للدرجات، وKP محمّلة وقابلة للسرقة.',
-      });
+      let note = baseLp === 0 ? 'وصلت سقف LP اليومي — كمّل KP للتنافس.' : 'LP محفوظة للدرجات، وKP محمّلة وقابلة للسرقة.';
+      if (msg.pvpUnlockedNow || (gate && gate.justUnlocked)) {
+        note = '🔓 اتفتح PvP! جاوبت 10 أسئلة صح — بقيت تقدر تهاجم، وخد بالك بقيت معرّض للهجوم برضه.';
+      } else if (gate && !gate.unlocked) {
+        note = `🔒 PvP مقفول: ${gate.correct}/${gate.needed} — فاضل ${gate.needed - gate.correct} سؤال صح من الصناديق (كل صندوق مرة واحدة في الجلسة).`;
+      }
+      g.ui.quizResult(true, { rewardText, note });
     } else {
       p.wrong++;
       p.streak = 0;
       p.boxCooldownUntil = g.time + num(msg.cooldown, BALANCE.wrongCooldown);
       g.audio.wrong();
       g.floating.add(p.x, p.y - 40, msg.error === 'expired' ? 'انتهى الوقت!' : 'خطأ!', '#ef4444', 16);
-      g.ui.quizResult(false, {
-        correctText: msg.correctText,
-        note: msg.error === 'expired'
-          ? 'انتهت مهلة السؤال.'
-          : `الصندوق مقفول ${num(msg.cooldown, BALANCE.wrongCooldown)} ثواني.${msg.correctText ? ` الإجابة الصح كانت: ${msg.correctText}` : ''}`,
-      });
+      let note = msg.error === 'expired'
+        ? 'انتهت مهلة السؤال.'
+        : `الصندوق مقفول ${num(msg.cooldown, BALANCE.wrongCooldown)} ثواني.${msg.correctText ? ` الإجابة الصح كانت: ${msg.correctText}` : ''}`;
+      if (gate && !gate.unlocked) note += ` · 🔒 PvP ${gate.correct}/${gate.needed}`;
+      g.ui.quizResult(false, { correctText: msg.correctText, note });
     }
     g.activeBox = null;
     g.currentQuestion = null;

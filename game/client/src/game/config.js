@@ -5,6 +5,10 @@
 export const GAME_VERSION = '0.9.1';
 export const STORAGE_KEY = 'drcode_world_profile_v2';
 export const SETTINGS_KEY = 'drcode_world_settings_v2';
+export const PLATFORM_URL = (
+  (import.meta.env && import.meta.env.VITE_PLATFORM_URL) ||
+  'https://codeacademy2.drcode.workers.dev'
+).replace(/\/+$/, '');
 
 // اقتصاد العملات: تصنيف الندرة وثوابت العناصر المجانية.
 export const TIERS = {
