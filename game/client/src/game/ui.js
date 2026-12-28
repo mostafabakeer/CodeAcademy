@@ -699,30 +699,8 @@ export class UI {
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
       </div>
-      <div class="debug-row">
-        <button id="dbg-arena">🏟️ ابدأ الحلبة الآن</button>
-        <button id="dbg-kp">⚔️ أضف 100 KP</button>
-        <button id="dbg-bank">🏦 اذهب للبنك</button>
-      </div>`;
-    this.openPanel('طريقة اللعب', html, {
-      onMount: (body) => {
-        const arena = body.querySelector('#dbg-arena');
-        const kp = body.querySelector('#dbg-kp');
-        const bank = body.querySelector('#dbg-bank');
-        if (arena) arena.addEventListener('click', () => this.game.debugStartArena());
-        if (kp) kp.addEventListener('click', () => this.game.debugAddKp());
-        if (bank) {
-          bank.addEventListener('click', () => {
-            this.game.player.x = 1800;
-            this.game.player.y = 1150;
-            this.game.camera.x = 1800;
-            this.game.camera.y = 1150;
-            this.closePanel();
-            this.toast('وصلت للبنك — اضغط E أو زر التفاعل', 'info');
-          });
-        }
-      },
-    });
+      `;
+    this.openPanel('طريقة اللعب', html);
   }
 
   renameErrorText(res = {}) {
