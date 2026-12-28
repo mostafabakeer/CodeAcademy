@@ -1468,6 +1468,11 @@ button {
 }
 .kit-opts {
   gap: 7px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.kit-opts .kit-card {
+  min-width: 0;
 }
 .kit-card {
   min-width: 96px;
@@ -1547,7 +1552,7 @@ button {
   padding-inline-start: 8px;
 }
 .weapons-grid {
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .shop-item.weapon-shop {
   cursor: pointer;
@@ -1639,10 +1644,13 @@ button {
   color: #04121a;
 }
 .shop-grid.kits-grid {
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .shop-grid.ability-grid {
-  grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.shop-grid.outfits-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .kit-card .kit-price {
   font-size: 10px;
@@ -4039,4 +4047,42 @@ a.gate-link.ghost {
 }
 .wallet-row.out .wallet-row-amt b {
   color: var(--cyan);
+}
+
+/* ============================================================
+   إصلاحات تخطيط (QA) — شبكات المتجر والتخصيص + شاشة البداية
+   ------------------------------------------------------------
+   • المتجر: أعمدة متوازنة بدل صف أخير فيه كارت وحيد وحده.
+   • التخصيص: شبكة أعمدة للشخصيات والقدرات بدل flex-wrap المتفاوت.
+   • الشاشات الأفقية القصيرة (الموبايل): البداية تتقطع من تحت،
+     فبنسمح بالتمرير بدل ما المحتوى يختفي.
+   ============================================================ */
+@media (max-width: 720px) {
+  .shop-grid,
+  .shop-grid.weapons-grid,
+  .shop-grid.kits-grid,
+  .shop-grid.ability-grid,
+  .shop-grid.outfits-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kit-opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 640px) and (orientation: landscape) {
+  .menu {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .menu-main {
+    min-height: auto;
+    align-items: start;
+  }
+  .menu-card {
+    min-height: auto;
+  }
+  .character-card {
+    overflow: visible;
+  }
 }
