@@ -626,7 +626,7 @@ export class UI {
       <div class="shop-section-title">القدرات F — اشترِ القوة وبدّلها متى شئت</div>
       <div class="shop-grid ability-grid">${abilityCards}</div>
       <div class="shop-section-title">الأزياء — كلما زادت الندرة زاد السعر</div>
-      <div class="shop-grid">${outfitCards}</div>
+      <div class="shop-grid outfits-grid">${outfitCards}</div>
       <button class="primary wide" id="shop-custom">افتح التخصيص</button>
       <p class="tiny muted">القبعات وآثار الحركة مجانية من التخصيص. البنك آمن ولا يمكن سرقته، والكوينز لا تُسرق بالموت.</p>`;
     this.openPanel('متجر الأسلحة والقوى والأزياء', html, {
@@ -698,8 +698,7 @@ export class UI {
         <div class="help-card"><b>فتح PvP</b><p>في اللعب الجماعي: جاوب 10 أسئلة صح من صناديق مختلفة (كل صندوق مرة واحدة في الجلسة) عشان تقدر تهاجم لاعبين. قبل كده ممنوع تهجم ومحدش يقدر يقتلك — والعدّاد بيبدأ من الأول لو خرجت ودخلت تاني.</p></div>
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
-      </div>
-      `;
+      </div>`;
     this.openPanel('طريقة اللعب', html);
   }
 
