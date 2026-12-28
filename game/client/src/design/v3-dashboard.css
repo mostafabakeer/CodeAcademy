@@ -1,0 +1,81 @@
+/* ================= اتجاه ٣: حاد / لوحة تحكم احترافية =================
+   فلسفة: جرفيت داكن، حدود حادة 1px، زوايا 4px، أحمر DR + ذهبي كأكسنت، أرقام tabular، كثافة معلومات. */
+:root{
+  --bg:#0d1014; --bg2:#11151b; --panel:#12161c; --panel2:#161b23;
+  --line:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.2);
+  --txt:#e9edf3; --muted:#7c8797;
+  --gold:#e7b64e; --cyan:#5ecbe0; --red:#e5484d; --green:#35c98b; --violet:#9b8cf0;
+  --radius:4px; --shadow:none;
+  --glass:rgba(17,21,27,.98); --glass-border:rgba(255,255,255,.1); --glass-highlight:none;
+}
+* { letter-spacing: 0 !important; }
+body, .game, .app { background: #0d1014; }
+body { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.menu { background: #0d1014; overflow-y: auto; }
+.menu-glow { display: none; }
+#menu-bg { opacity: .08; filter: grayscale(1) contrast(1.2); }
+.menu-header { padding: 14px clamp(16px,3vw,36px); border-bottom: 1px solid var(--line); background: #101419; }
+.brand-mark { width: 34px; height: 34px; border-radius: 3px; background: var(--red); box-shadow: none; font-size: 13px; }
+.brand h1 { font-size: 16px; font-weight: 700; }
+.brand p { font-size: 9.5px; color: var(--muted); }
+.chip { background: #171c24; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); font-size: 10.5px; padding: 4px 9px; }
+.menu-main { gap: 0; padding: 0; grid-template-columns: minmax(190px,.7fr) minmax(330px,1.35fr) minmax(250px,1fr); background: var(--line); }
+.menu-card { background: #0d1014; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; padding: 16px clamp(14px,1.6vw,22px); gap: 8px; }
+.menu-card::before { display: none; }
+.menu-card h2 { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 10px; }
+.menu-card h2::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--red); margin-inline-end: 7px; vertical-align: middle; }
+.portrait-ring { display: none; }
+.portrait-wrap { border: 1px solid var(--line); border-radius: 3px; background: #101419; }
+.char-name { font-size: 13px; font-weight: 700; }
+.char-stats { font-size: 10.5px; color: var(--muted); display: flex; gap: 10px; justify-content: center; }
+.primary { background: var(--red); color: #fff; border: 0; border-radius: 3px; font-weight: 700; font-size: 13px; box-shadow: none; }
+.primary::after { display: none; }
+.primary:hover { background: #f05a5f; }
+.primary.big { font-size: 13px; padding: 11px; }
+.ghost { background: #151a21; border: 1px solid var(--line); color: var(--txt); border-radius: 3px; font-size: 12px; box-shadow: none; }
+.ghost:hover { border-color: var(--line-strong); background: #1a212a; }
+.gate-link { background: var(--red); }
+.menu-footer { gap: 0; padding: 0; background: var(--line); grid-template-columns: repeat(4,1fr); }
+.feature { background: #0d1014; border: 0; border-radius: 0; padding: 10px 14px; }
+.feature b { font-size: 11px; font-weight: 700; }
+.feature span { font-size: 10px; color: var(--muted); }
+/* HUD — شريط قياس علوي مقسّم */
+.topbar { background: #0f141a; border: 1px solid var(--line); border-radius: 3px; box-shadow: none; backdrop-filter: none; padding: 0; }
+.stat { background: none; border: 0; border-inline-end: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 5px 11px; min-height: 34px; }
+.stat:last-child { border-inline-end: 0; }
+.stat b { font-weight: 700; font-size: 13px; }
+.stat em { font-size: 8.5px; color: var(--muted); text-transform: uppercase; }
+.stat.lp b, .stat.kp b, .stat.bank b { color: var(--txt); }
+.stat.coins b { color: var(--gold); }
+.minimap-wrap { border: 1px solid var(--line); border-radius: 3px; background: #0f141a; box-shadow: none; }
+.minimap-label { font-size: 9px; color: var(--muted); }
+.fab { background: #141922; border: 1px solid var(--line); border-radius: 3px; box-shadow: none; backdrop-filter: none; color: #c9d3e0; }
+.fab:hover { border-color: var(--line-strong); color: #fff; }
+.side-actions-menu { background: #10151b; border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 18px 44px rgba(0,0,0,.6); backdrop-filter: none; }
+.round { background: #141922; border: 1px solid var(--line-strong); border-radius: 3px; box-shadow: none; }
+.round.fire { background: var(--red); border-color: #ff6b70; border-radius: 3px; }
+.weapons { background: none; border: 0; }
+.interact-hint { background: #10151b; border: 1px solid var(--line-strong); border-radius: 3px; }
+/* panels — نوافذ بأشرطة عنوان */
+.overlay { background: rgba(6,8,11,.88); backdrop-filter: none; }
+.panel-sheet, .quiz-sheet, .chat-sheet { background: #0f141a; border: 1px solid var(--line-strong); border-radius: 4px; box-shadow: 0 30px 80px rgba(0,0,0,.65); }
+.panel-head { border-bottom: 1px solid var(--line); padding-bottom: 10px; background: #121820; margin: -1px -1px 12px; padding: 12px 14px; }
+.panel-head h3 { font-size: 13px; font-weight: 700; }
+.panel-head h3::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--red); margin-inline-end: 7px; vertical-align: middle; }
+.shop-head { background: #121820; border: 1px solid var(--line); border-radius: 3px; font-size: 11.5px; }
+.shop-head b { color: var(--gold); }
+.shop-tip { background: none; border: 1px solid var(--line); border-inline-start: 2px solid var(--gold); border-radius: 3px; color: var(--muted); font-size: 10.5px; }
+.shop-section-title { border-inline-start: 0; padding: 0; margin-top: 14px; font-size: 10.5px; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.shop-section-title::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--gold); margin-inline-end: 7px; vertical-align: middle; }
+.shop-grid { gap: 6px; }
+.shop-item { background: #121820; border: 1px solid var(--line); border-radius: 3px; box-shadow: none; padding: 9px 8px; }
+.shop-item:hover { border-color: var(--line-strong); transform: none; box-shadow: none; }
+.shop-item.active { border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(231,182,78,.35); }
+.shop-item .price { color: var(--gold); font-size: 10px; }
+.tier-badge { background: none; border-radius: 2px; font-size: 8.5px; }
+.kit-card { background: #121820; border: 1px solid var(--line); border-radius: 3px; }
+.swatch { border-radius: 2px; }
+.custom-preview { border-inline-end: 1px solid var(--line); }
+.quiz-option { background: #121820; border: 1px solid var(--line-strong); border-radius: 3px; box-shadow: none; }
+.quiz-option:hover { border-color: var(--gold); box-shadow: none; }
+.toast { background: #121820; border: 1px solid var(--line-strong); border-radius: 3px; box-shadow: none; }
