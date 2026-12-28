@@ -459,9 +459,10 @@ export const ZONES = [
   },
 ];
 
-export const BANK_POINT = { x: 1800, y: 1058, r: 58 };
-export const SHOP_POINT = { x: 1548, y: 1332, r: 54 };
-export const BOARD_POINT = { x: 2052, y: 1332, r: 54 };
+// نصف قطر التفاعل واسع شوية عشان الطالب ميحتاجش يقف بمليمترات عند البنك/المتجر/الليدربورد.
+export const BANK_POINT = { x: 1800, y: 1058, r: 100 };
+export const SHOP_POINT = { x: 1548, y: 1332, r: 78 };
+export const BOARD_POINT = { x: 2052, y: 1332, r: 78 };
 export const SPAWN_POINT = { x: 1800, y: 1330 };
 
 export const BOX_SPAWNS = [

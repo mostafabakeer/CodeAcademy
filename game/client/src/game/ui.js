@@ -626,7 +626,7 @@ export class UI {
       <div class="shop-section-title">القدرات F — اشترِ القوة وبدّلها متى شئت</div>
       <div class="shop-grid ability-grid">${abilityCards}</div>
       <div class="shop-section-title">الأزياء — كلما زادت الندرة زاد السعر</div>
-      <div class="shop-grid">${outfitCards}</div>
+      <div class="shop-grid outfits-grid">${outfitCards}</div>
       <button class="primary wide" id="shop-custom">افتح التخصيص</button>
       <p class="tiny muted">القبعات وآثار الحركة مجانية من التخصيص. البنك آمن ولا يمكن سرقته، والكوينز لا تُسرق بالموت.</p>`;
     this.openPanel('متجر الأسلحة والقوى والأزياء', html, {
@@ -698,31 +698,8 @@ export class UI {
         <div class="help-card"><b>فتح PvP</b><p>في اللعب الجماعي: جاوب 10 أسئلة صح من صناديق مختلفة (كل صندوق مرة واحدة في الجلسة) عشان تقدر تهاجم لاعبين. قبل كده ممنوع تهجم ومحدش يقدر يقتلك — والعدّاد بيبدأ من الأول لو خرجت ودخلت تاني.</p></div>
         <div class="help-card"><b>الخسارة</b><p>الموت يخسر KP المحمولة فقط. البنك واللبس آمنين.</p></div>
         <div class="help-card"><b>الحلبة</b><p>كل 30 دقيقة — دايرة بتقفل، آخر واحد يصمد ياخد مكافأة كبيرة.</p></div>
-      </div>
-      <div class="debug-row">
-        <button id="dbg-arena">🏟️ ابدأ الحلبة الآن</button>
-        <button id="dbg-kp">⚔️ أضف 100 KP</button>
-        <button id="dbg-bank">🏦 اذهب للبنك</button>
       </div>`;
-    this.openPanel('طريقة اللعب', html, {
-      onMount: (body) => {
-        const arena = body.querySelector('#dbg-arena');
-        const kp = body.querySelector('#dbg-kp');
-        const bank = body.querySelector('#dbg-bank');
-        if (arena) arena.addEventListener('click', () => this.game.debugStartArena());
-        if (kp) kp.addEventListener('click', () => this.game.debugAddKp());
-        if (bank) {
-          bank.addEventListener('click', () => {
-            this.game.player.x = 1800;
-            this.game.player.y = 1150;
-            this.game.camera.x = 1800;
-            this.game.camera.y = 1150;
-            this.closePanel();
-            this.toast('وصلت للبنك — اضغط E أو زر التفاعل', 'info');
-          });
-        }
-      },
-    });
+    this.openPanel('طريقة اللعب', html);
   }
 
   renameErrorText(res = {}) {

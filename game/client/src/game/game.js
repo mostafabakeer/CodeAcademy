@@ -1863,18 +1863,6 @@ export class Game {
     this.saveProfile();
   }
 
-  debugStartArena() {
-    this.startArena();
-    this.ui.closePanel();
-  }
-
-  debugAddKp() {
-    this.player.kp += 100;
-    this.floating.add(this.player.x, this.player.y - 46, '+100 KP', '#fbbf24', 18);
-    this.ui.toast('أضفت 100 KP تجريبية', 'info');
-    this.ui.closePanel();
-  }
-
   hint(msg, ms = 2000) {
     const key = msg;
     const last = this.toastCooldowns[key] || 0;
