@@ -1034,6 +1034,87 @@ export function drawBox(ctx, cam, b, time) {
 }
 
 // ---------------- الشخصيات ----------------
+
+// ============================================================
+// جسم الشخصية + مشية (walk cycle) — عينة تصميم
+// ------------------------------------------------------------
+// الرجلين والدراعات بتتأرجح بموجة جيبية مستمرة على walkPhase (مش فريمات
+// منفصلة)، فالنقل سلس مهما كان الـframe rate. الجسم بيميل شوية في اتجاه
+// الحركة الأفقية، والظل بيتمدد مع الحركة.
+// ============================================================
+function drawWalkBody(ctx, p, time, speed) {
+  const pal = p.palette || {};
+  const outfit = pal.outfit || {};
+  const bodyColor = outfit.color || '#334155';
+  const accent = outfit.accent || '#22d3ee';
+  const moving = speed > 22;
+  const topSpeed = (BALANCE.walkSpeed || 240) * (BALANCE.sprintMul || 1.45);
+  const runF = clamp(speed / (topSpeed || 1), 0, 1);
+  const stride = moving ? 6 + runF * 8 : 0;
+  const lift = moving ? 2.6 + runF * 3.6 : 0;
+  const ph = p.walkPhase || 0;
+  const s1 = Math.sin(ph);
+  const s2 = Math.sin(ph + Math.PI);
+  const hipY = 21;
+  const footY = 46;
+  const lean = clamp((p.vx || 0) / 430, -1, 1) * 0.17;
+
+  const limb = (x0, y0, x1, y1, w, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  };
+
+  ctx.save();
+  ctx.translate(0, footY);
+  ctx.rotate(lean);
+  ctx.translate(0, -footY);
+
+  const legColor = 'rgba(58,74,104,1)';
+  const shoeColor = 'rgba(18,24,36,1)';
+  const l1x = -7 + s1 * stride;
+  const l1y = footY - Math.max(0, s1) * lift;
+  const l2x = 7 + s2 * stride;
+  const l2y = footY - Math.max(0, s2) * lift;
+  limb(-7, hipY, l1x, l1y, 8, legColor);
+  limb(7, hipY, l2x, l2y, 8, legColor);
+  limb(-7, hipY, l1x, l1y, 3.2, 'rgba(150,170,205,0.55)');
+  limb(7, hipY, l2x, l2y, 3.2, 'rgba(150,170,205,0.55)');
+  ctx.fillStyle = shoeColor;
+  ctx.beginPath();
+  ctx.ellipse(l1x, l1y + 1.5, 5.4, 3.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(l2x, l2y + 1.5, 5.4, 3.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  limb(-13.5, 4, -13.5 - s2 * stride * 0.8, 24 - Math.max(0, s2) * lift * 0.6, 6, bodyColor);
+  limb(13.5, 4, 13.5 - s1 * stride * 0.8, 24 - Math.max(0, s1) * lift * 0.6, 6, bodyColor);
+
+  const grad = ctx.createLinearGradient(0, -6, 0, 30);
+  grad.addColorStop(0, bodyColor);
+  grad.addColorStop(1, 'rgba(8,12,20,0.95)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-13, -6, 26, 34, 9);
+  else ctx.rect(-13, -6, 26, 34);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.globalAlpha = 0.92;
+  ctx.fillStyle = accent;
+  ctx.fillRect(-13, 12, 26, 2.8);
+  ctx.globalAlpha = 1;
+
+  ctx.restore();
+}
+
 export function drawPlayer(ctx, cam, p, time, opts = {}) {
   if (!p.alive) {
     if (!cam.inView(p.x, p.y, 130)) return;
@@ -1089,13 +1170,21 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
     ctx.globalAlpha = 1;
   }
 
-  // الظل
+  // الظل — بيضاوي عند الأقدام، بيتمدد شوية مع الحركة
+  const shadowPulse = speed > 22 ? Math.sin(time * 10 + p.walkPhase) * 1.6 : 0;
+  ctx.fillStyle = 'rgba(0,0,0,0.20)';
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 49, 28 + shadowPulse, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = 'rgba(0,0,0,0.42)';
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y + 24, 24, 8.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(p.x, p.y + 48, 23 + shadowPulse, 8.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.translate(p.x, p.y + bob);
+
+  // الجسم والمشية تحت الرأس
+  drawWalkBody(ctx, p, time, speed);
 
   // هالة توهج حول اللاعب الحالي
   if (isSelf) {
@@ -1157,6 +1246,11 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.restore();
+
+  // الرأس: مرفوع ومصغّر شوية عشان الجسم والرجلين يبانوا
+  ctx.save();
+  ctx.translate(0, -20);
+  ctx.scale(0.76, 0.76);
 
   // قاعدة داكنة تحت الصورة
   ctx.fillStyle = 'rgba(6,11,22,0.96)';
@@ -1242,6 +1336,8 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   ctx.fillStyle = '#fbbf24';
   ctx.fillText(String(p.level), lvX, lvX + 3.2);
   ctx.restore();
+
+  ctx.restore(); // إغلاق تحويل الرأس
 
   // السلاح أمام التوكن (عند التصويب لأسفل/الجانب)
   if (!aimingUp) {
@@ -1343,7 +1439,7 @@ export function drawPlayer(ctx, cam, p, time, opts = {}) {
   ctx.restore();
 
   // الاسم تحت التوكن — شارة pill صغيرة لقراءة أوضح
-  const nameY = p.y + 51;
+  const nameY = p.y + 66;
   ctx.save();
   ctx.font = `800 12px ${FONT}`;
   ctx.textAlign = 'center';

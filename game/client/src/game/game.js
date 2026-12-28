@@ -566,6 +566,34 @@ export class Game {
       if (p.vx || p.vy) p.angle = Math.atan2(p.vy, p.vx);
     }
 
+    // غبار المشي/الجري خلف الأقدام
+    const dustSpd = Math.hypot(p.vx, p.vy);
+    if (dustSpd > 40) {
+      const topSpeed = BALANCE.walkSpeed * (BALANCE.sprintMul || 1);
+      const runF = Math.min(1, dustSpd / (topSpeed || 1));
+      p.dustAcc = (p.dustAcc || 0) + dt * (9 + runF * 30);
+      const back = Math.atan2(-p.vy, -p.vx);
+      while (p.dustAcc >= 1) {
+        p.dustAcc -= 1;
+        this.particles.spawn(
+          p.x + Math.cos(back) * 7 + (Math.random() - 0.5) * 12,
+          p.y + 30 + (Math.random() - 0.5) * 5,
+          {
+            vx: Math.cos(back) * (18 + runF * 46) + (Math.random() - 0.5) * 34,
+            vy: Math.sin(back) * (18 + runF * 46) + (Math.random() - 0.5) * 26 - 10,
+            life: 0.32 + runF * 0.4,
+            size: 1.8 + runF * 3.4,
+            color: runF > 0.55 ? 'rgba(206,192,164,0.7)' : 'rgba(168,180,196,0.55)',
+            gravity: -6,
+            drag: 3.4,
+            glow: false,
+          },
+        );
+      }
+    } else {
+      p.dustAcc = 0;
+    }
+
     // التصويب
     let aim = null;
     const pointerWorld = this.pointerWorld();
