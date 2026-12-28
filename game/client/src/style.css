@@ -1758,23 +1758,6 @@ button {
   color: var(--muted);
   line-height: 1.7;
 }
-.debug-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--line);
-}
-.debug-row button {
-  font-size: 11px;
-  padding: 7px 12px;
-  border-radius: 9px;
-  background: rgba(251, 191, 36, 0.1);
-  border: 1px solid rgba(251, 191, 36, 0.3);
-  color: var(--gold);
-}
-
 /* ملخص الخروج */
 .exit-wrap {
   text-align: center;
